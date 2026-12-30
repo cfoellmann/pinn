@@ -1550,6 +1550,63 @@ function microsoftGraphMock(send) {
   });
 })();
 
+// Use the browser form's actual parsing and unescaping for Graph round trips.
+(function microsoftChanges() {
+  const M = loadModule('pinn-microsoft-events.js', { $app: forbidden('$app'), $os: forbidden('$os'), $http: forbidden('$http'), $security: forbidden('$security') });
+  const parser = microsoftParser();
+  Object.assign(parser, { ridesOfText: () => ({}), PINN_TEXTKERN: { rides: { strip: text => text } }, parseAssignLine: () => ({ found: false }) });
+  const source = read(path.join(ROOT, 'pb_public/js/events.js'));
+  vm.runInContext(source.slice(source.indexOf('function parseAlarmTriggerToMinutes('), source.indexOf('async function openEditEventModal(')), parser);
+  const zone = 'Europe/Berlin', uid = 'pinn-shifts-7';
+  const form = { title: 'Dentist', location: 'Main St', notes: 'Bring card', alert: 'none', startDate: '2027-03-01',
+    endDate: '2027-03-01', startTime: '09:00', endTime: '09:30', repeat: 'none', attendees: [{ name: 'Ignored' }] };
+  const graph = changes => M.toGraph({ ...form, ...changes }, zone, uid);
+  test('Microsoft – create in the family zone, keep the UID, never send attendees', () => {
+    const data = graph();
+    return eq([data.start, data.transactionId, data.singleValueExtendedProperties, 'attendees' in data, data.isReminderOn],
+      [{ dateTime: '2027-03-01T09:00:00', timeZone: zone }, uid, [{ id: M.PROP, value: uid }], false, false]);
+  });
+  test('Microsoft – end of an all-day span is exclusive, URL follows notes, reminder in minutes', () => {
+    const data = graph({ allDay: true, endDate: '2027-03-03', alert: '30', url: 'https://example.org/' });
+    return eq([data.isAllDay, data.start.dateTime, data.end.dateTime, data.isReminderOn, data.reminderMinutesBeforeStart, data.body.content],
+      [true, '2027-03-01T00:00:00', '2027-03-04T00:00:00', true, 30, 'Bring card\nhttps://example.org/']);
+  });
+  const weekly = { repeat: 'weekly', repeatInterval: 2, repeatEnd: 'count', repeatCount: 10 };
+  test('Microsoft – weekly count and monthly inclusive end', () => {
+    const w = graph(weekly).recurrence;
+    const m = graph({ repeat: 'monthly', repeatEnd: 'until', repeatUntil: '2027-12-31' }).recurrence;
+    return eq([w.pattern.type, w.pattern.daysOfWeek, w.pattern.interval, w.range.type, w.range.numberOfOccurrences,
+      m.pattern.type, m.pattern.dayOfMonth, m.range.type, m.range.endDate], ['weekly', ['monday'], 2, 'numbered', 10, 'absoluteMonthly', 1, 'endDate', '2027-12-31']);
+  });
+  const master = () => ({ ...graph(weekly), type: 'seriesMaster', sensitivity: 'normal', attendees: [] });
+  const patch = (item, changes) => M.patchFor(item, { ...parser.parseRawEventForEdit(M.masterBlock(item, {})), ...changes }, zone, {});
+  test('Microsoft – saving an unchanged form preserves HTML, long notes, all-day dates and recurrence', () => eq([
+    patch(graph()), patch(graph({ allDay: true, endDate: '2027-03-03' })), patch(master()),
+    patch({ ...master(), body: { contentType: 'html', content: '<p>A &amp; B<br>' + 'x'.repeat(9000) + '</p>' } }),
+  ], [{}, {}, {}, {}]));
+  test('Microsoft – changing title or time leaves all other fields alone', () => eq([
+    patch(master(), { title: 'New title' }),
+    patch(master(), { startTime: '10:00', endTime: '10:30' }),
+    patch(master(), { repeat: 'none' }),
+  ], [{ subject: 'New title' }, { start: { dateTime: '2027-03-01T10:00:00', timeZone: zone },
+    end: { dateTime: '2027-03-01T10:30:00', timeZone: zone } }, { recurrence: null }]));
+  test('Microsoft – refuse meetings, private shared appointments and unsupported rules in that order', () => {
+    const unsupported = master();
+    unsupported.recurrence.pattern.daysOfWeek.push('tuesday');
+    const hidden = { ...unsupported, sensitivity: 'private' };
+    return eq([M.refusal({ ...hidden, attendees: [{}] }, true), M.refusal({ isOrganizer: false }, false), M.refusal(hidden, true),
+      M.refusal(hidden, false), M.refusal(master(), true), M.refusal({ type: 'singleInstance', attendees: [], sensitivity: 'normal' }, true)],
+    ['meeting', 'meeting', 'private', 'series', '', '']);
+  });
+  test('Microsoft – only recurrence patterns matching their start are editable', () => {
+    const rec = pattern => M.formRule({ pattern: { interval: 1, ...pattern }, range: { type: 'noEnd', startDate: form.startDate } });
+    return eq([rec({ type: 'weekly', daysOfWeek: ['sunday'] }), rec({ type: 'absoluteMonthly', dayOfMonth: 2 }),
+      rec({ type: 'absoluteYearly', month: 4, dayOfMonth: 1 }), rec({ type: 'relativeMonthly' }),
+      rec({ type: 'absoluteYearly', month: 3, dayOfMonth: 1 }).repeat, rec({ type: 'daily' }).repeat],
+    [null, null, null, null, 'yearly', 'daily']);
+  });
+})();
+
 r.info(tests + ' unit tests');
 
 

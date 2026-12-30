@@ -220,4 +220,139 @@ function toResources(events, view, opts) {
     return resources;
 }
 
-module.exports = { PROP, uidOf, block, expand, toResources };
+function weekdayOf(date) {
+    const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    return days[new Date(date + "T00:00:00Z").getUTCDay()];
+}
+
+// The edit form can only repeat on the weekday, day or month of the start.
+function formRule(recurrence) {
+    const p = recurrence && recurrence.pattern;
+    const r = recurrence && recurrence.range;
+    if (!p || !r || !/^\d{4}-\d\d-\d\d$/.test(r.startDate)) return null;
+    const interval = Number(p.interval);
+    if (!Number.isInteger(interval) || interval < 1) return null;
+    const rule = { repeat: "daily", repeatInterval: interval, repeatEnd: "never" };
+    if (p.type === "weekly") {
+        if (!p.daysOfWeek || p.daysOfWeek.length !== 1 || p.daysOfWeek[0] !== weekdayOf(r.startDate)) return null;
+        rule.repeat = "weekly";
+    } else if (p.type === "absoluteMonthly" || p.type === "absoluteYearly") {
+        if (p.dayOfMonth !== Number(r.startDate.slice(8))) return null;
+        if (p.type === "absoluteYearly" && p.month !== Number(r.startDate.slice(5, 7))) return null;
+        rule.repeat = p.type === "absoluteMonthly" ? "monthly" : "yearly";
+    } else if (p.type !== "daily") return null;
+    if (r.type === "numbered") {
+        if (!Number.isInteger(r.numberOfOccurrences) || r.numberOfOccurrences < 1) return null;
+        rule.repeatEnd = "count";
+        rule.repeatCount = r.numberOfOccurrences;
+    } else if (r.type === "endDate") {
+        if (!/^\d{4}-\d\d-\d\d$/.test(r.endDate)) return null;
+        rule.repeatEnd = "until";
+        rule.repeatUntil = r.endDate;
+    } else if (r.type !== "noEnd") return null;
+    return rule;
+}
+
+function refusal(item, shared) {
+    if ((item.attendees && item.attendees.length) || item.isOrganizer === false) return "meeting";
+    if (shared && item.sensitivity !== "normal") return "private";
+    if (item.type === "occurrence" || item.type === "exception") return "series";
+    if (item.type === "seriesMaster" && !formRule(item.recurrence)) return "series";
+    return "";
+}
+
+function masterBlock(item, opts) {
+    const rule = formRule(item.recurrence);
+    if (!rule) return block(item, opts);
+    let line = "RRULE:FREQ=" + rule.repeat.toUpperCase();
+    if (rule.repeatInterval > 1) line += ";INTERVAL=" + rule.repeatInterval;
+    if (rule.repeatCount) line += ";COUNT=" + rule.repeatCount;
+    if (rule.repeatUntil) line += ";UNTIL=" + rule.repeatUntil.replace(/-/g, "");
+    return block(item, opts, [line]);
+}
+
+function graphRecurrence(ev) {
+    const pattern = { type: "daily", interval: Number(ev.repeatInterval) || 1 };
+    if (ev.repeat === "weekly") {
+        pattern.type = "weekly";
+        pattern.firstDayOfWeek = "monday";
+        pattern.daysOfWeek = [weekdayOf(ev.startDate)];
+    } else if (ev.repeat === "monthly" || ev.repeat === "yearly") {
+        pattern.type = ev.repeat === "monthly" ? "absoluteMonthly" : "absoluteYearly";
+        pattern.dayOfMonth = Number(ev.startDate.slice(8));
+        if (ev.repeat === "yearly") pattern.month = Number(ev.startDate.slice(5, 7));
+    } else if (ev.repeat !== "daily") return null;
+    const range = { type: "noEnd", startDate: ev.startDate };
+    if (ev.repeatEnd === "count") {
+        range.type = "numbered";
+        range.numberOfOccurrences = Number(ev.repeatCount);
+    } else if (ev.repeatEnd === "until") {
+        range.type = "endDate";
+        range.endDate = ev.repeatUntil;
+    }
+    return { pattern, range };
+}
+
+function toGraph(ev, zone, uid) {
+    const allDay = !!ev.allDay;
+    let end = ev.endDate || ev.startDate;
+    if (allDay) {
+        const exclusive = new Date(end + "T00:00:00Z");
+        exclusive.setUTCDate(exclusive.getUTCDate() + 1);
+        end = exclusive.toISOString().slice(0, 10);
+    }
+    const stamp = (date, time) => ({ dateTime: date + "T" + (allDay ? "00:00" : time) + ":00", timeZone: zone });
+    const data = {
+        subject: String(ev.title || ""),
+        start: stamp(ev.startDate, ev.startTime),
+        end: stamp(end, ev.endTime),
+        isAllDay: allDay,
+        location: { displayName: String(ev.location || "") },
+        body: { contentType: "text", content: [ev.notes, ev.url].filter(Boolean).join("\n") },
+        isReminderOn: ev.alert != null && ev.alert !== "" && ev.alert !== "none",
+    };
+    if (data.isReminderOn) data.reminderMinutesBeforeStart = Number(ev.alert);
+    const recurrence = graphRecurrence(ev);
+    if (recurrence) data.recurrence = recurrence;
+    if (uid) {
+        data.transactionId = uid;
+        data.singleValueExtendedProperties = [{ id: PROP, value: uid }];
+    }
+    return data;
+}
+
+// The browser's unescapeICSText turns line breaks into spaces. Compare with
+// exactly what the form displayed so a title edit preserves the original body.
+function formText(value) {
+    return icsText(value).trimEnd().replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
+}
+
+function patchFor(item, ev, zone, opts) {
+    const data = toGraph(ev, zone);
+    const patch = {};
+    const changedText = (value, original) => value.trim() !== formText(original).trim();
+    if (changedText(data.subject, item.subject)) patch.subject = data.subject;
+    if (changedText(data.location.displayName, item.location && item.location.displayName)) patch.location = data.location;
+    if (changedText(data.body.content, notesOf(item.body))) patch.body = data.body;
+    if (data.isAllDay !== !!item.isAllDay) patch.isAllDay = data.isAllDay;
+    const precision = data.isAllDay ? 10 : 16;
+    for (const field of ["start", "end"]) {
+        if (patch.isAllDay !== undefined || data[field].dateTime.slice(0, precision) !== item[field].dateTime.slice(0, precision)) {
+            patch[field] = data[field];
+        }
+    }
+    // A custom interval unavailable in the dropdown leaves the selection empty.
+    if (ev.alert !== "" && data.isReminderOn !== !!item.isReminderOn) patch.isReminderOn = data.isReminderOn;
+    if (data.isReminderOn && data.reminderMinutesBeforeStart !== item.reminderMinutesBeforeStart) {
+        patch.reminderMinutesBeforeStart = data.reminderMinutesBeforeStart;
+    }
+    // Graph includes many default fields. Compare just the editable part of
+    // the rule, including the anchor date when the user moved the whole series.
+    const changed = JSON.stringify(formRule(item.recurrence)) !== JSON.stringify(formRule(data.recurrence));
+    if (changed || (data.recurrence && ev.startDate !== item.start.dateTime.slice(0, 10))) {
+        patch.recurrence = data.recurrence || null;
+    }
+    return patch;
+}
+
+module.exports = { PROP, uidOf, block, expand, toResources, refusal, formRule, masterBlock, toGraph, patchFor };
