@@ -163,6 +163,7 @@ function parseICS(icsText) {
           endTime,
           title: cur.summary || tk('common.untitled'),
           rrule: cur.rrule || null,
+          series: cur.series,
           exdates: cur.exdates || null,
           location: cur.location || '',
           description: cur.description || '',
@@ -184,7 +185,7 @@ function parseICS(icsText) {
               fullDayFiller: o.fullDayFiller || false,
               pinnHref: o.pinnHref || '',
               pinnCalName: o.pinnCalName || '',
-              isRecurring: !!o.rrule,
+              isRecurring: !!o.rrule || !!o.series,
             });
           });
         });
@@ -199,6 +200,7 @@ function parseICS(icsText) {
     else if (line.startsWith('DTSTART')) cur.dt = parseICSDateField(line);
     else if (line.startsWith('DTEND')) cur.dtend = parseICSDateField(line);
     else if (line.startsWith('DURATION')) cur.durationMin = parseICSDuration(line.slice(line.indexOf(':') + 1));
+    else if (line === 'X-PINN-SERIES:1') cur.series = true;
     else if (line.startsWith('RRULE')) cur.rrule = line.slice(line.indexOf(':') + 1);
     else if (line.startsWith('EXDATE')) {
       const idx = line.indexOf(':');

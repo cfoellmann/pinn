@@ -1223,6 +1223,107 @@ function microsoftParser() {
   }
 })();
 
+(function microsoftSeries() {
+  const M = loadModule('pinn-microsoft-events.js', { $app: forbidden('$app'), $os: forbidden('$os'),
+    $http: forbidden('$http'), $security: forbidden('$security') });
+  const parser = microsoftParser();
+  const opts = { from: '2026-01-01', to: '2028-12-31', today: '2027-01-01',
+    toWall: ms => ms + 3600000, redact: false, privateTitle: 'Private appointment' };
+  const dates = (first, count, step = 1) => Array.from({ length: count },
+    (_, i) => new Date(Date.parse(first) + i * step * 86400000).toISOString().slice(0, 10));
+  const when = (date, time) => ({ dateTime: date + 'T' + time + ':00.0000000' });
+  const item = (date, time = '09:00') => ({ type: 'occurrence', seriesMasterId: 'AbC', iCalUId: 'instance-' + date,
+    subject: 'Shift', sensitivity: 'normal', start: when(date, time), end: when(date, time.slice(0, 3) + '30') });
+  const master = (type, pattern, range) => ({ ...item('2020-01-01'), id: 'AbC', type: 'seriesMaster', iCalUId: 'master',
+    recurrence: { pattern: { type, interval: 1, ...pattern }, range: { type: 'noEnd', startDate: '2020-01-01', ...range } } });
+  const convert = (event, view, extra) => M.toResources([event], view, { ...opts, ...extra })[0];
+  const checkDates = (blocks, view) => eq(blocks.flatMap(b => M.expand(b, opts)).map(o => o.date + 'T' + o.time).sort(),
+    view.map(o => o.start.dateTime.slice(0, 16)).sort());
+  const windowDays = dates(opts.from, 1096);
+  test('Microsoft series – Monday and Wednesday, no end, unordered pages', () => {
+    const view = windowDays.filter(d => [1, 3].includes(new Date(d).getUTCDay())).map(d => item(d)).reverse();
+    const { href, veventBlocks: blocks } = convert(master('weekly', { daysOfWeek: ['monday', 'wednesday'] }), view);
+    return eq([href, blocks.length, blocks.every(b => b.includes('RRULE:FREQ=WEEKLY') && !b.includes('UNTIL') &&
+      b.includes('UID:master\r\n'))], ['/graph/events/AbC', 2, true]) || checkDates(blocks, view);
+  });
+  test('Microsoft series – alternate weeks starting on a Thursday in a Monday-first week', () => {
+    const view = windowDays.filter((d, i) => [0, 12].includes(i % 14)).map(d => item(d));
+    const blocks = convert(master('weekly', { interval: 2, daysOfWeek: ['tuesday', 'thursday'], firstDayOfWeek: 'monday' },
+      { startDate: opts.from }), view).veventBlocks;
+    return eq([blocks.length, blocks.every(b => b.includes('INTERVAL=2'))], [2, true]) || checkDates(blocks, view);
+  });
+  test('Microsoft series – daily since 2020 covers the window despite the 500-step parser limit', () => {
+    const view = windowDays.map(d => item(d));
+    const blocks = convert(master('daily'), view).veventBlocks;
+    return eq([blocks.length, blocks[0].includes('DTSTART:20260101T090000'), blocks.every(b => b.includes('RRULE:FREQ=DAILY'))],
+      [3, true, true]) || checkDates(blocks, view);
+  });
+  test('Microsoft series – a deletion and a moved occurrence, original time in family zone', () => {
+    const event = master('weekly', {}, { type: 'endDate', endDate: '2027-02-01' });
+    const view = dates('2027-01-04', 5, 7).map(d => item(d, '10:00'));
+    view.splice(1, 2, { ...item('2027-01-18', '14:00'), type: 'exception', originalStart: '2027-01-18T09:00:00Z' });
+    const blocks = convert(event, view).veventBlocks;
+    const excluded = blocks[0].split('\r\n').filter(l => l.startsWith('EXDATE')).join();
+    return eq([blocks.length, excluded.includes('20270111'), excluded.includes('20270118'), blocks[0].includes('UNTIL=20270201'),
+      blocks[1].includes('RECURRENCE-ID:20270118T100000'), parser.parseICS(blocks[1])[0].isRecurring],
+      [2, true, true, true, true, true]) || checkDates(blocks, view);
+  });
+  test('Microsoft series – an all-day exception alone keeps the original date and the stored UID', () => {
+    const event = { ...master('daily'), singleValueExtendedProperties: [{ id: M.PROP, value: 'pinn-shifts-7' }] };
+    const exception = { ...item('2027-01-06'), type: 'exception', isAllDay: true, originalStart: '2027-01-03T23:00:00Z' };
+    const blocks = convert(event, [exception]).veventBlocks;
+    return eq([blocks.length, blocks[0].includes('RECURRENCE-ID;VALUE=DATE:20270104'), blocks[0].includes('UID:pinn-shifts-7')],
+      [1, true, true]);
+  });
+  test('Microsoft series – second Tuesday is listed and the parser warns only for recurring events', () => {
+    const view = ['2027-01-12', '2027-02-09', '2027-03-09'].map(d => item(d));
+    const blocks = convert(master('relativeMonthly', { index: 'second', daysOfWeek: ['tuesday'] }), view).veventBlocks;
+    return eq([blocks.length, blocks.every(b => b.includes('X-PINN-SERIES:1') && !b.includes('RRULE')),
+      parser.parseICS(blocks[0])[0].isRecurring, parser.parseICS(M.block(view[0], opts))[0].isRecurring],
+      [3, true, true, false]) || checkDates(blocks, view);
+  });
+  test('Microsoft series – local weekly times stay on a rule, changing Berlin times for a New York series are listed', () => {
+    const event = master('weekly', {}, { type: 'numbered', startDate: '2027-03-01', numberOfOccurrences: 6 });
+    const days = dates('2027-03-01', 6, 7);
+    const local = days.map(d => item(d));
+    const abroad = days.map((d, i) => item(d, i === 2 || i === 3 ? '14:00' : '15:00'));
+    const rules = convert(event, local).veventBlocks;
+    const listed = convert(event, abroad).veventBlocks;
+    return eq([rules.length, rules[0].includes('UNTIL=20270405'), rules[0].includes('COUNT='),
+      listed.every(b => b.includes('X-PINN-SERIES:1'))], [1, true, false, true]) ||
+      checkDates(rules, local) || checkDates(listed, abroad);
+  });
+  test('Microsoft series – monthly and yearly rules, changed subject or duration forces listing', () => {
+    const a = item('2027-01-01'), b = item('2027-02-01');
+    const monthly = master('absoluteMonthly', {}, { type: 'endDate', endDate: '2027-02-01' });
+    return eq([convert(monthly, [a, b]).veventBlocks[0].includes('FREQ=MONTHLY'),
+      convert(master('absoluteYearly'), [a, item('2028-01-01')]).veventBlocks[0].includes('FREQ=YEARLY'),
+      convert(monthly, [a, { ...b, subject: 'Changed' }]).veventBlocks.length,
+      convert(monthly, [a, { ...b, end: when('2027-02-01', '11:00') }]).veventBlocks.length], [true, true, 2, 2]);
+  });
+  test('Microsoft series – cap listed entries, retain next notes and report the last date kept', () => {
+    const view = dates(opts.from, 1100).map(d => ({ ...item(d), body: { contentType: 'text', content: 'a'.repeat(1500) } }));
+    const { veventBlocks: blocks, shownUntil } = convert(master('relativeMonthly'), view, { to: '2029-01-04' });
+    return eq([blocks.join('\r\n').length <= 58000, blocks[0].includes('DTSTART:20270101T090000'),
+      blocks[0].includes('DESCRIPTION:'), blocks.slice(1).some(b => b.includes('DESCRIPTION:')),
+      shownUntil], [true, true, true, false, dates(opts.today, blocks.length).pop()]);
+  });
+  test('Microsoft series – cancelled masters, occurrences and singles are absent, Graph IDs keep their case', () => {
+    const event = master('weekly');
+    const single = { ...item('2027-03-01'), id: 'S', type: 'singleInstance' };
+    const view = [item('2027-03-01'), { ...item('2027-03-08'), isCancelled: true }];
+    return eq([M.toResources([event, { ...event, id: 'ABC' }, single, { ...single, id: 'T', isCancelled: true }], view, opts)
+      .map(r => r.href), convert({ ...event, isCancelled: true }, view), convert(event, view.slice(1))],
+      [['/graph/events/AbC', '/graph/events/S'], undefined, undefined]) ||
+      checkDates(convert(event, view).veventBlocks, view.slice(0, 1));
+  });
+  test('Microsoft series – shared private masters and their exceptions hide details', () => {
+    const view = [item('2027-03-01'), { ...item('2027-03-08'), type: 'exception', originalStart: '2027-03-08T08:00:00Z' }];
+    const blocks = convert({ ...master('weekly'), sensitivity: 'private' }, view, { redact: true }).veventBlocks;
+    return eq([blocks.length, blocks.every(b => b.includes('SUMMARY:Private appointment') && !b.includes('Shift'))], [2, true]);
+  });
+})();
+
 r.info(tests + ' unit tests');
 
 

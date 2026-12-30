@@ -111,4 +111,113 @@ function expand(ics, opts) {
     return result;
 }
 
-module.exports = { PROP, uidOf, block, expand };
+function seriesDate(item) { return item.start.dateTime.slice(0, 10); }
+function seriesTime(item) { return item.isAllDay ? "" : item.start.dateTime.slice(11, 16); }
+function seriesDuration(item) {
+    // Both endpoints are already in the family's zone. Compare wall-clock durations.
+    return Date.parse(item.end.dateTime.slice(0, 19) + "Z") - Date.parse(item.start.dateTime.slice(0, 19) + "Z");
+}
+
+function seriesRules(rec, occ, opts) {
+    const pattern = rec && rec.pattern;
+    const freq = pattern && { daily: "DAILY", weekly: "WEEKLY", absoluteMonthly: "MONTHLY", absoluteYearly: "YEARLY" }[pattern.type];
+    if (!freq || !occ.length) return null;
+    const first = occ[0], duration = seriesDuration(first);
+    if (occ.some(o => o.subject !== first.subject || o.sensitivity !== first.sensitivity ||
+        o.isAllDay !== first.isAllDay || seriesDuration(o) !== duration)) return null;
+
+    // The app does not read BYDAY. Anchor each weekday on its own first actual occurrence.
+    const groups = new Map();
+    for (const o of occ) {
+        const key = freq === "WEEKLY" ? new Date(seriesDate(o) + "T00:00:00Z").getUTCDay() : 0;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(o);
+    }
+    const range = rec.range || {};
+    const finite = range.type === "numbered" || (range.type === "endDate" && range.endDate <= opts.to);
+    const interval = Number(pattern.interval) || 1;
+    if (!Number.isInteger(interval) || interval < 1) return null;
+    const rule = "RRULE:FREQ=" + freq + (interval === 1 ? "" : ";INTERVAL=" + interval);
+    const blocks = [];
+    for (const group of groups.values()) {
+        let start = 0;
+        while (start < group.length) {
+            const base = group[start];
+            const slots = expand(block(base, opts, [rule]), opts);
+            if (!slots.length) return null;
+            // A daily series can span more than the parser's 500 steps. Continue in another block.
+            const limit = slots[slots.length - 1].date;
+            let end = start;
+            while (end < group.length && seriesDate(group[end]) <= limit) end++;
+            if (end === start || (end < group.length && slots.length < 500)) return null;
+            const dates = new Set(group.slice(start, end).map(seriesDate));
+            const until = finite || end < group.length ? seriesDate(group[end - 1]) : "";
+            const extra = [rule + (until ? ";UNTIL=" + until.replace(/-/g, "") : "")];
+            for (const slot of slots) {
+                if (until && slot.date > until) break;
+                if (!dates.has(slot.date)) extra.push(dateLine("EXDATE", slot.date + base.start.dateTime.slice(10), base.isAllDay));
+            }
+            const candidate = block(base, opts, extra);
+            const actual = expand(candidate, opts);
+            if (actual.length !== end - start || actual.some((o, i) =>
+                o.date !== seriesDate(group[start + i]) || o.time !== seriesTime(group[start + i]))) return null;
+            blocks.push(candidate);
+            start = end;
+        }
+    }
+    return blocks;
+}
+
+function seriesEntry(item, opts) {
+    const extra = ["X-PINN-SERIES:1"];
+    if (item.type === "exception" && item.originalStart) {
+        const wall = new Date(opts.toWall(Date.parse(item.originalStart))).toISOString();
+        extra.push(dateLine("RECURRENCE-ID", wall, item.isAllDay));
+    }
+    return block(item, opts, extra);
+}
+
+function seriesResource(href, master, instances, opts) {
+    const uid = uidOf(master);
+    const items = instances.map(o => Object.assign({}, o, {
+        iCalUId: uid, singleValueExtendedProperties: [],
+        sensitivity: master.sensitivity === "normal" ? o.sensitivity : master.sensitivity,
+    })).sort((a, b) => a.start.dateTime < b.start.dateTime ? -1 : a.start.dateTime > b.start.dateTime ? 1 : 0);
+    const rules = seriesRules(master.recurrence, items.filter(o => o.type === "occurrence"), opts);
+    if (rules) {
+        const veventBlocks = rules.concat(items.filter(o => o.type === "exception").map(o => seriesEntry(o, opts)));
+        if (veventBlocks.join("\r\n").length <= 58000) return { href, veventBlocks };
+    }
+
+    // Keep the nearest future occurrence and its notes. Trim entire entries, including exceptions.
+    const next = items.findIndex(o => seriesDate(o) >= opts.today);
+    const blocks = items.map((o, i) => seriesEntry(i === next ? o : Object.assign({}, o, { body: null }), opts));
+    let size = blocks.reduce((sum, b) => sum + b.length + 2, -2);
+    let start = 0, end = items.length;
+    while (size > 58000 && start < end && seriesDate(items[start]) < opts.today) size -= blocks[start++].length + 2;
+    while (size > 58000 && start < end) size -= blocks[--end].length + 2;
+    const result = { href, veventBlocks: blocks.slice(start, end) };
+    if (end < items.length && end > start) result.shownUntil = seriesDate(items[end - 1]);
+    return result;
+}
+
+function toResources(events, view, opts) {
+    const groups = new Map();
+    for (const item of view) {
+        if (item.isCancelled || (item.type !== "occurrence" && item.type !== "exception")) continue;
+        if (!groups.has(item.seriesMasterId)) groups.set(item.seriesMasterId, []);
+        groups.get(item.seriesMasterId).push(item);
+    }
+    const resources = [];
+    for (const item of events) {
+        if (item.isCancelled) continue;
+        const href = "/graph/events/" + item.id;
+        if (item.type === "singleInstance") resources.push({ href, veventBlocks: [block(item, opts)] });
+        if (item.type === "seriesMaster" && groups.has(item.id)) {
+            resources.push(seriesResource(href, item, groups.get(item.id), opts));
+        }
+    }
+    return resources;
+}
+
+module.exports = { PROP, uidOf, block, expand, toResources };
