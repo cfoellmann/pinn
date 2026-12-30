@@ -65,4 +65,50 @@ function block(item, opts, extraLines) {
     return lines.join("\r\n");
 }
 
-module.exports = { PROP, uidOf, block };
+// Read the floating dates produced above. Only the occurrence starts matter
+// when comparing a candidate rule with the dates returned by calendarView.
+function isoDate(value) {
+    return value.slice(0, 4) + "-" + value.slice(4, 6) + "-" + value.slice(6, 8);
+}
+
+function expand(ics, opts) {
+    let start = "";
+    const rule = Object.create(null);
+    const excluded = new Set();
+    for (const line of ics.split(/\r?\n/)) {
+        const idx = line.indexOf(":");
+        const value = line.slice(idx + 1);
+        if (line.startsWith("DTSTART")) start = value;
+        else if (line.startsWith("RRULE:")) {
+            for (const pair of value.split(";")) {
+                const parts = pair.split("=");
+                rule[parts[0]] = parts[1];
+            }
+        } else if (line.startsWith("EXDATE")) {
+            value.split(",").forEach(d => excluded.add(isoDate(d.trim())));
+        }
+    }
+    if (!start) return [];
+    const time = start[8] === "T" ? start.slice(9, 11) + ":" + start.slice(11, 13) : "";
+    const interval = parseInt(rule.INTERVAL, 10) || 1;
+    const count = parseInt(rule.COUNT, 10) || 500;
+    const until = rule.UNTIL && isoDate(rule.UNTIL);
+    const current = new Date(isoDate(start) + "T00:00:00Z");
+    const result = [];
+    // Keep in step with expandRecurrence in icsparser.js, including month
+    // overflow and the 500 steps counted from DTSTART, even before the window.
+    // UTC setters keep the result independent of the server's time zone.
+    for (let n = 0; n < 500 && n < count; n++) {
+        const date = current.toISOString().slice(0, 10);
+        if (date > opts.to || (until && date > until)) break;
+        if (date >= opts.from && !excluded.has(date)) result.push({ date, time });
+        if (rule.FREQ === "DAILY") current.setUTCDate(current.getUTCDate() + interval);
+        else if (rule.FREQ === "WEEKLY") current.setUTCDate(current.getUTCDate() + 7 * interval);
+        else if (rule.FREQ === "MONTHLY") current.setUTCMonth(current.getUTCMonth() + interval);
+        else if (rule.FREQ === "YEARLY") current.setUTCFullYear(current.getUTCFullYear() + interval);
+        else break;
+    }
+    return result;
+}
+
+module.exports = { PROP, uidOf, block, expand };

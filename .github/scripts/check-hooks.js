@@ -1185,6 +1185,44 @@ function hookFile(name) {
       body: { contentType: 'html', content: 'B&#10;ATTENDEE:z' } }).join('\r\n').match(/[\r\n]ATTENDEE:/g), null));
 })();
 
+// Exercise the real browser parser with the clock fixed at local midnight.
+function microsoftParser() {
+  class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [2027, 0, 1])); }
+    static now() { return new FixedDate().getTime(); }
+  }
+  const context = vm.createContext({ Date: FixedDate, window: {}, tk: key => key });
+  const sources = read(path.join(ROOT, 'pb_public/js/calendarsources.js'));
+  vm.runInContext(sources.slice(sources.indexOf('function unfoldICS('), sources.indexOf('const ICS_EVENT_COLOR')), context);
+  vm.runInContext(read(path.join(ROOT, 'pb_public/js/icsparser.js')), context);
+  return context;
+}
+
+(function microsoftRules() {
+  const M = loadModule('pinn-microsoft-events.js', { $app: forbidden('$app'), $os: forbidden('$os'), $http: forbidden('$http'), $security: forbidden('$security') });
+  const parser = microsoftParser();
+  const opts = { from: '2026-01-01', to: '2029-01-01' };
+  const cases = [
+    ['daily', '20270101T090000', 'FREQ=DAILY'],
+    ['every other week', '20270102T143000', 'FREQ=WEEKLY;INTERVAL=2'],
+    ['excluded dates count towards COUNT', '20270301T080000', 'FREQ=WEEKLY;COUNT=8',
+      'EXDATE:20270308T080000,20270315T080000', 'EXDATE;VALUE=DATE:20270329'],
+    ['monthly on the 31st', '20270131T110000', 'FREQ=MONTHLY'],
+    ['yearly on leap day', '20240229T110000', 'FREQ=YEARLY'],
+    ['all-day until an inclusive date', '20270301', 'FREQ=DAILY;UNTIL=20270305'],
+    ['daily starting 600 days ago', '20250511T093000', 'FREQ=DAILY'],
+    ['both window boundaries', '20260101T000000', 'FREQ=YEARLY'],
+  ];
+  for (const [label, start, rule, ...exceptions] of cases) {
+    test('Microsoft – expand matches the app for ' + label, () => {
+      const ics = ['BEGIN:VEVENT', 'UID:s1', 'SUMMARY:Test', (start.includes('T') ? 'DTSTART:' : 'DTSTART;VALUE=DATE:') + start,
+        'RRULE:' + rule, ...exceptions, 'END:VEVENT'].join('\r\n');
+      const expected = parser.parseICS(ics).map(({ date, time }) => ({ date, time }));
+      return eq(M.expand(ics, opts), expected);
+    });
+  }
+})();
+
 r.info(tests + ' unit tests');
 
 
