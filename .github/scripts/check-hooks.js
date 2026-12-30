@@ -1137,6 +1137,54 @@ function hookFile(name) {
   test('Graph addresses remain opaque', () => eq(cs.normUrl('/graph/events/A%2Fb'), '/graph/events/A%2Fb'));
 })();
 
+// Microsoft calendar data is converted without access to the server.
+(function microsoftEvents() {
+  let M;
+  test('pinn-microsoft-events.js loads without touching the server', () => {
+    M = loadModule('pinn-microsoft-events.js', { $app: forbidden('$app'), $os: forbidden('$os'), $http: forbidden('$http'), $security: forbidden('$security') });
+  });
+  if (!M) return;
+  const item = o => ({
+    id: 'E1', type: 'singleInstance', iCalUId: 'ical-1', subject: 'Dentist, Dr. A', isAllDay: false, sensitivity: 'normal',
+    start: { dateTime: '2027-03-01T09:00:00.0000000' }, end: { dateTime: '2027-03-01T09:30:00.0000000' },
+    location: { displayName: 'Main St 1' }, body: { contentType: 'text', content: 'Bring card\r\n' },
+    isReminderOn: true, reminderMinutesBeforeStart: 15, attendees: [], ...o,
+  });
+  const lines = (o, redact = false) => M.block(item(o), { redact, privateTitle: 'Private appointment' }).split('\r\n');
+  const details = ['SUMMARY:Dentist\\, Dr. A', 'LOCATION:Main St 1', 'DESCRIPTION:Bring card', 'TRIGGER:-PT15M'];
+  test('Microsoft – local time, escaped text and reminder', () => {
+    const got = lines();
+    return eq(['BEGIN:VEVENT', 'UID:ical-1', 'DTSTART:20270301T090000', 'DTEND:20270301T093000',
+      ...details, 'BEGIN:VALARM', 'END:VALARM', 'END:VEVENT'].filter(line => !got.includes(line)), []);
+  });
+  test('Microsoft – all-day end is already exclusive', () => eq(lines({
+    isAllDay: true, start: { dateTime: '2027-03-01T00:00:00' }, end: { dateTime: '2027-03-04T00:00:00' },
+  }).filter(line => line.startsWith('DT')), ['DTSTART;VALUE=DATE:20270301', 'DTEND;VALUE=DATE:20270304']));
+  test('Microsoft – a stored add-on UID takes precedence over iCalUId', () => {
+    const id = 'String {00020329-0000-0000-C000-000000000046} Name pinnUid';
+    const event = { singleValueExtendedProperties: [{ id: 'other', value: 'ignore' }, { id, value: 'pinn-shifts-7' }] };
+    return eq([M.PROP, M.uidOf(item(event)), lines(event).includes('UID:pinn-shifts-7')], [id, 'pinn-shifts-7', true]);
+  });
+  test('Microsoft – notes are limited before escaping', () => eq(
+    lines({ body: { contentType: 'text', content: ','.repeat(9000) } }).find(line => line.startsWith('DESCRIPTION:')).length, 12 + 16000));
+  test('Microsoft – HTML notes become plain text', () => eq(lines({
+    body: { contentType: 'html', content: '<html><head><style>p{color:red}</style></head><body><p>A &amp; B<br>&lt;&#49;&#x32;&gt;</p></body></html>' },
+  }).includes('DESCRIPTION:A & B\\n<12>'), true));
+  test('Microsoft – private shared appointments show only their time and a neutral title', () => {
+    for (const sensitivity of ['private', 'personal', 'confidential', undefined]) {
+      const got = lines({ sensitivity }, true);
+      const error = eq(got, ['BEGIN:VEVENT', 'UID:ical-1', 'SUMMARY:Private appointment', 'DTSTART:20270301T090000',
+        'DTEND:20270301T093000', 'END:VEVENT']);
+      if (error) return error;
+    }
+  });
+  test('Microsoft – normal and unshared events keep their details', () => eq(
+    [lines({}, true), lines({ sensitivity: 'private' })].map(got => details.every(line => got.includes(line))), [true, true]));
+  test('Microsoft – text cannot inject calendar properties', () => eq(
+    lines({ subject: 'Title\r\nATTENDEE:x', location: { displayName: 'A\rATTENDEE:y' },
+      body: { contentType: 'html', content: 'B&#10;ATTENDEE:z' } }).join('\r\n').match(/[\r\n]ATTENDEE:/g), null));
+})();
+
 r.info(tests + ' unit tests');
 
 
