@@ -249,12 +249,11 @@ function calAddonEventsChanged() {
 // plus (since 2.3.0, always last) the ones that are "View only": closed for entries by hand, open for add-ons
 function calWritableCalendars() {
   const out = [];
-  const srcTag = c => c.source === 'apple' ? ' · iCloud' : c.source === 'google' ? ' · Google' : '';
   try { (appleCalendar.selectedCalendars || []).forEach(n => out.push({ value: n, label: n, group: 'family' })); } catch (e) { /* not set up */ }
   try {
     const list = (pinnCals || []).filter(c => !c.readOnly);
     list.filter(c => !c.viewOnly).concat(list.filter(c => c.viewOnly)).forEach(c => out.push({ value: PINN_CAL_PREFIX + c.id,
-      label: (c.viewOnly ? '👁 ' : '') + (pinnCalMark(c) ? pinnCalMark(c) + ' ' : '') + c.name + srcTag(c), group: c.viewOnly ? 'viewOnly' : c.shared ? 'shared' : 'mine' }));
+      label: (c.viewOnly ? '👁 ' : '') + (pinnCalMark(c) ? pinnCalMark(c) + ' ' : '') + c.name + pinnCalSourceSuffix(c), group: c.viewOnly ? 'viewOnly' : c.shared ? 'shared' : 'mine' }));
   } catch (e) { /* none */ }
   return out;
 }
@@ -482,7 +481,8 @@ async function flushOutbox() {
         // be unreachable for a moment - so give up there only after the third attempt. A calendar that is "View only" stays so.
         const isEvent = op.kind.startsWith('event-');
         const tries = (op.tries || 0) + 1;
-        if (isEvent && tries < 3 && r.code !== 'calendar_view_only') {
+        const refused = ['calendar_view_only', 'event_meeting', 'event_private', 'event_series'].includes(r.code);
+        if (isEvent && tries < 3 && !refused) {
           outboxReplaceOwn(outboxRead().map(o => (o.opId === op.opId ? { ...o, tries } : o)));
           blocked = true;
           break;

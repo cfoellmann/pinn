@@ -37,6 +37,7 @@ const EXCLUSION = {
     apple_credentials: "credentials",        // iCloud credentials (encrypted with this server's key)
     google_credentials: "credentials",       // Google sign-ins
     google_client: "credentials",         // OAuth data of the server
+    microsoft_client: "credentials",
     calendar_accounts: "credentials",       // Calendar accounts per profile (credentials)
     sessions: "device",             // signed-in devices
     push_subscriptions: "device",             // push subscriptions of the devices

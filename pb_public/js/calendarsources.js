@@ -61,9 +61,10 @@ function pinnCalMark(c) { return c.shared ? '' : pinnCalForSelected(c) ? '👥' 
 // "View only" (since 2.3.0): nobody adds, changes or deletes events here by hand; add-ons keep writing. The server checks it too.
 function pinnCalViewOnly(name) { const c = pinnCalByName(name); return !!(c && c.viewOnly); }
 // Display name of a calendar (own calendars: name instead of „pinn:<id>“)
+function pinnCalSourceSuffix(c) { return PINN_CAL_SRC_LABEL[c.source] ? ' · ' + PINN_CAL_SRC_LABEL[c.source] : ''; }
 function calendarLabel(name) {
   const c = pinnCalByName(name);
-  if (c) return c.name + (pinnCalMark(c) ? ' ' + pinnCalMark(c) : '') + (c.source === 'apple' ? ' · iCloud' : c.source === 'google' ? ' · Google' : '');
+  if (c) return c.name + (pinnCalMark(c) ? ' ' + pinnCalMark(c) : '') + pinnCalSourceSuffix(c);
   return isPinnCalName(name) ? tk('cal.ownCalendar') : (name || '');
 }
 function calendarCount() { return appleCalendar.selectedCalendars.length + pinnCals.length; }

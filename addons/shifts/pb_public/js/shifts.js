@@ -799,7 +799,7 @@ function dpRenderCard() {
   const sel = dpEl('dpcCal');
   const known = dpCalList.some(c => c.id === me.calendar);
   sel.innerHTML = `<option value="">${escapeHtml(tk('dp.set.noCal'))}</option>`
-    + dpCalList.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.source ? ' (' + escapeHtml(c.source === 'apple' ? 'iCloud' : c.source === 'google' ? 'Google' : 'CalDAV') + ')' : ''}${c.shared ? ' · ' + escapeHtml(tk('dp.set.familyCal')) : ''}</option>`).join('')
+    + dpCalList.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.source ? ' (' + escapeHtml(PINN_CAL_SRC_LABEL[c.source] || c.source) + ')' : ''}${c.shared ? ' · ' + escapeHtml(tk('dp.set.familyCal')) : ''}</option>`).join('')
     + (me.calendar && !known ? `<option value="${escapeHtml(me.calendar)}">${escapeHtml(tk('dp.cal.missing'))}</option>` : '');
   sel.value = me.calendar || '';
   dpEl('dpcCalHint').textContent = tk('dp.set.calHint');

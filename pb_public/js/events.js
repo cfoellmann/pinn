@@ -143,10 +143,9 @@ function fillEventForm(data) {
   const opt = (v, l) => `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`;
   const groups = [];
   if (famCals.length) groups.push([tk('event.familyCalendar'), famCals.map(n => opt(n, n))]);
-  const srcTag = c => c.source === 'apple' ? ' · iCloud' : c.source === 'google' ? ' · Google' : '';
-  if (sharedCals.length) groups.push([tk('event.groupFamily'), sharedCals.map(c => opt(PINN_CAL_PREFIX + c.id, c.name + (c.mine ? srcTag(c) : (!c.source && c.from ? ' · ' + c.from : ''))))]);
-  if (chosenCals.length) groups.push([tk('event.groupSelected'), chosenCals.map(c => opt(PINN_CAL_PREFIX + c.id, '👥 ' + c.name + (c.mine ? srcTag(c) : c.from ? ' · ' + c.from : '')))]);
-  if (myCals.length) groups.push([tk('event.groupForMe'), myCals.map(c => opt(PINN_CAL_PREFIX + c.id, '🔒 ' + c.name + srcTag(c)))]);
+  if (sharedCals.length) groups.push([tk('event.groupFamily'), sharedCals.map(c => opt(PINN_CAL_PREFIX + c.id, c.name + (c.mine ? pinnCalSourceSuffix(c) : (!c.source && c.from ? ' · ' + c.from : ''))))]);
+  if (chosenCals.length) groups.push([tk('event.groupSelected'), chosenCals.map(c => opt(PINN_CAL_PREFIX + c.id, '👥 ' + c.name + (c.mine ? pinnCalSourceSuffix(c) : c.from ? ' · ' + c.from : '')))]);
+  if (myCals.length) groups.push([tk('event.groupForMe'), myCals.map(c => opt(PINN_CAL_PREFIX + c.id, '🔒 ' + c.name + pinnCalSourceSuffix(c)))]);
   calSelect.innerHTML = groups.length > 1
     ? groups.map(g => `<optgroup label="${escapeHtml(g[0])}">${g[1].join('')}</optgroup>`).join('')
     : (groups[0] ? groups[0][1].join('') : '');

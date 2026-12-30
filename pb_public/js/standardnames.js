@@ -103,6 +103,7 @@ const STD_NAME_KEYS = {
 // English standard names the server writes since 2.0.0 (pinn-textcore.js taskTitle, pinn-funds.js, pinn-waste.js) ->
 // text key – translated in every language, German included
 const STD_NAME_KEYS_EN = {
+  'Private appointment': 'std.privateEvent',
   'General waste': 'std.waste.general',
   'Organic waste': 'std.waste.organic',
   'Paper waste': 'std.waste.paper',

@@ -56,6 +56,7 @@ function checks() {
         // Calendar: credentials and accounts before the calendar collections
         ["apple", () => require(`${__hooks}/pinn-apple.js`).ensureCollection()],
         ["google", () => require(`${__hooks}/pinn-google.js`).ensureCollection()],
+        ["microsoft", () => require(`${__hooks}/pinn-microsoft.js`).ensureClientCollection()],
         ["calendar-accounts", () => require(`${__hooks}/pinn-calendar-accounts.js`).ensureCollection()],
         ["calendars", () => require(`${__hooks}/pinn-calendars.js`).ensureSchema()],
         ["tasks", () => require(`${__hooks}/pinn-tasks.js`).ensureSchema()],

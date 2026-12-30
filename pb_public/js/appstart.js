@@ -85,6 +85,7 @@ async function bootApp() {
   famOpenFromUrl(); // from a location message: open Family (with the add-on "Location": the person on the map)
   sosStart(); // SOS (core): check running alarms, open ?sos=<ID> from the push message
   googleReturnFromUrl(); // return from the Google login (Android calendar): open the calendar settings
+  calMicrosoftReturnFromUrl();
   openPageFromUrl(); // from a widget tile: open lists, finances or tasks
   hideDashboardScreen();
   if (dashSession) startDashboardIdleWatch();

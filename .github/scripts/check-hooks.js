@@ -1324,6 +1324,232 @@ function microsoftParser() {
   });
 })();
 
+// Microsoft account sign-in, storage and rotation without credentials or network access.
+(function microsoftAccounts() {
+  const crypto = require('crypto'), assert = require('assert');
+  const user = 'u'.repeat(15), family = 'f'.repeat(15), origin = 'http://localhost:8090';
+  const requests = [], pending = [], rows = new Map(), store = new Map(), mods = {};
+  const env = { PINN_MICROSOFT_CLIENT_ID: crypto.randomUUID(), PINN_MICROSOFT_CLIENT_SECRET: crypto.randomUUID() };
+  const fields = { secret: { max: 4000 }, server: {} };
+  const cols = { calendar_accounts: { fields: { getByName: k => fields[k] } } };
+  const record = (name, data) => ({
+    name, data, id: data.id, set: (k, v) => { data[k] = v; }, getString: k => data[k] || '',
+  });
+  let guest = false, failSave = false;
+  const globals = {
+    $app: {
+      store: () => ({ get: k => store.get(k), set: (k, v) => store.set(k, v), remove: k => store.delete(k) }),
+      findCollectionByNameOrId: n => cols[n] || null,
+      runInTransaction: fn => fn(globals.$app),
+      findRecordById: () => record('profiles', { family, role: guest ? 'guest' : 'member' }),
+      findFirstRecordByFilter: (n, filter, p) => {
+        const key = p ? p.u + p.a : n;
+        if (!rows.has(key)) throw new Error('missing');
+        return record(n, { ...rows.get(key) });
+      },
+      delete: rec => rows.delete(rec.data.profile + rec.data.kind),
+      save: rec => {
+        if (failSave) throw new Error('failed');
+        if (rec.data) rows.set(rec.data.profile ? rec.data.profile + rec.data.kind : rec.name, { ...rec.data });
+        else if (rec.name) cols[rec.name] = rec;
+      },
+    },
+    Collection: function (def) { Object.assign(this, def); },
+    Record: function (col) { return record(col.name, {}); },
+    $security: { randomString: n => crypto.randomBytes(n).toString('hex').slice(0, n),
+      sha256: value => crypto.createHash('sha256').update(value).digest('hex') },
+    $os: { getenv: k => env[k] || '' },
+    $http: { send: req => {
+      requests.push(req);
+      const next = pending.shift(), body = typeof next === 'function' ? next() : next;
+      return { statusCode: body.error ? 400 : 200, raw: JSON.stringify(body) };
+    } },
+    console: { log: () => {} },
+    require: id => {
+      const name = id.split('/').pop();
+      if (name === 'pinn-messages.js') return { msg: key => key };
+      if (name === 'pinn-google.js' || name === 'pinn-caldav.js') return {};
+      if (name === 'pinn-apple.js') return { encrypt: s => 'enc-' + s, decrypt: s => ({ current: true, text: s.slice(4) }) };
+      return mods[name] || loadModule(name);
+    },
+  };
+  let ms, accounts;
+  test('Microsoft sign-in loads without touching the server', () => {
+    ms = mods['pinn-microsoft.js'] = loadModule('pinn-microsoft.js', globals);
+    accounts = mods['pinn-calendar-accounts.js'] = loadModule('pinn-calendar-accounts.js', globals);
+  });
+  if (!ms || !accounts) return;
+  const start = kind => new URL(ms.startAuth(kind, family, user, origin));
+  const state = () => start('microsoft').searchParams.get('state');
+  const token = { access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600, scope: 'User.Read Calendars.ReadWrite' };
+  test('Microsoft – PKCE uses the hash bytes, exact scopes and the requested authority', () => {
+    for (const [kind, authority] of [['microsoft', 'consumers'], ['m365', 'organizations']]) {
+      const url = start(kind), p = url.searchParams, st = [...store.values()].find(x => x.kind === kind);
+      assert.equal(url.origin + url.pathname, 'https://login.microsoftonline.com/' + authority + '/oauth2/v2.0/authorize');
+      assert.equal(st.verifier.length, 64);
+      assert.equal(p.get('code_challenge'), crypto.createHash('sha256').update(st.verifier).digest('base64url'));
+      assert.equal(p.get('code_challenge_method'), 'S256');
+      assert.equal(p.get('scope'), 'offline_access User.Read Calendars.ReadWrite');
+      assert.equal(p.get('redirect_uri'), origin + '/api/pinn/microsoft/callback');
+      assert.equal(p.get('prompt'), 'select_account');
+      assert.ok(!url.href.includes(env.PINN_MICROSOFT_CLIENT_SECRET));
+    }
+    assert.throws(() => ms.startAuth('m365', family, user, 'http://192.168.1.5:8090'), /srv.msHttpsOnly/);
+  });
+  test('Microsoft – unknown, expired and reused state or guest profile sends no request', () => {
+    const old = state();
+    for (const x of store.values()) x.ts -= 16 * 60000;
+    for (const key of [old, 'unknown']) assert.throws(() => ms.finishAuth(key, 'code'), /srv.msSignInExpired/);
+    const key = state();
+    guest = true;
+    assert.throws(() => ms.finishAuth(key, 'code'));
+    guest = false;
+    assert.throws(() => ms.finishAuth(key, 'code'), /srv.msSignInExpired/);
+    assert.equal(requests.length, 0);
+  });
+  test('Microsoft – incomplete grants and consent errors cannot save an account', () => {
+    for (const bad of [{ refresh_token: '' }, { scope: 'User.Read' }]) {
+      pending.push({ ...token, ...bad });
+      assert.throws(() => ms.finishAuth(state(), 'code'));
+    }
+    for (const error of ['AADSTS65001', 'AADSTS90094', 'consent_required']) {
+      assert.throws(() => ms.finishAuth(state(), '', { error, error_description: error }), /srv.msAdminConsent/);
+    }
+    assert.equal(rows.size, 0);
+  });
+  test('Microsoft – personal and business credentials remain separate, status hides both secrets', () => {
+    for (const kind of ['microsoft', 'm365']) {
+      const key = start(kind).searchParams.get('state');
+      pending.push(token, { userPrincipalName: kind });
+      assert.equal(ms.finishAuth(key, 'code').account, kind);
+      assert.throws(() => ms.finishAuth(key, 'code'), /srv.msSignInExpired/);
+      assert.equal(accounts.microsoftToken(user, kind), 'access-1');
+      assert.equal(rows.get(user + kind).secret, 'enc-refresh-1');
+    }
+    assert.equal(fields.secret.max, 10000);
+    const result = accounts.status(user, origin, true);
+    assert.ok(result.microsoft.connected && result.m365.connected);
+    for (const value of [token.access_token, token.refresh_token, env.PINN_MICROSOFT_CLIENT_SECRET]) assert.ok(!JSON.stringify(result).includes(value));
+    accounts.remove(user, 'm365');
+    assert.throws(() => accounts.microsoftToken(user, 'm365'), /srv.msNoAccount/);
+    assert.ok(accounts.isConnected(user, 'microsoft'));
+  });
+  test('Microsoft – refresh rotates the stored token and keeps access after a failed save', () => {
+    for (const n of [2, 3]) {
+      pending.push({ ...token, access_token: 'access-' + n, refresh_token: 'refresh-' + n });
+      failSave = n === 3;
+      try { assert.equal(accounts.microsoftToken(user, 'microsoft', true), 'access-' + n); }
+      finally { failSave = false; }
+      assert.equal(rows.get(user + 'microsoft').secret, 'enc-refresh-2');
+    }
+  });
+  test('Microsoft – failed refresh leaves credentials and a safe account error', () => {
+    for (const error of ['invalid_grant', 'interaction_required', 'invalid_client']) {
+      pending.push({ error, error_description: 'sensitive' });
+      assert.throws(() => accounts.microsoftToken(user, 'microsoft', true));
+      assert.equal(accounts.getError(user, 'microsoft'), error === 'invalid_client' ? 'srv.msSecretInvalid' : 'srv.msSignInAgain');
+      assert.ok(accounts.isConnected(user, 'microsoft'));
+    }
+  });
+  test('Microsoft – concurrent refresh uses the winner and never replaces a new sign-in or a disconnected account', () => {
+    const renew = () => accounts.microsoftToken(user, 'microsoft', true);
+    const link = () => accounts.saveMicrosoft(user, 'microsoft', 'test', 'reconnected', 'new-access', 3600000);
+    link();
+    pending.push(() => {
+      pending.push({ ...token, access_token: 'winner', refresh_token: 'updated' });
+      assert.equal(renew(), 'winner');
+      return token;
+    });
+    assert.equal(renew(), 'winner');
+    pending.push(() => { link(); return token; });
+    assert.throws(renew, /srv.msSignInAgain/);
+    assert.equal(accounts.microsoftToken(user, 'microsoft'), 'new-access');
+    pending.push(() => { rows.get(user + 'microsoft').id = 'replaced'; return token; });
+    assert.throws(renew, /srv.msSignInAgain/);
+    pending.push(() => { accounts.remove(user, 'microsoft'); return token; });
+    assert.throws(renew, /srv.msNoAccount/);
+    assert.throws(() => accounts.microsoftToken(user, 'microsoft'), /srv.msNoAccount/);
+  });
+  test('Microsoft – locked client collection, encrypted secret, expiry warning and environment priority', () => {
+    const id = env.PINN_MICROSOFT_CLIENT_ID, secret = env.PINN_MICROSOFT_CLIENT_SECRET;
+    env.PINN_MICROSOFT_CLIENT_ID = env.PINN_MICROSOFT_CLIENT_SECRET = '';
+    const expires = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+    ms.saveClient(id, secret, expires);
+    for (const rule of ['listRule', 'viewRule', 'createRule', 'updateRule', 'deleteRule']) assert.strictEqual(cols.microsoft_client[rule], null);
+    assert.equal(rows.get('microsoft_client').secret, 'enc-' + secret);
+    assert.equal(ms.clientInfo(true, origin).expiresSoon, true);
+    assert.equal(ms.clientInfo(false, origin).canSetUp, false);
+    env.PINN_MICROSOFT_CLIENT_ID = id;
+    env.PINN_MICROSOFT_CLIENT_SECRET = secret;
+    assert.equal(ms.clientInfo(true, origin).source, 'env');
+    assert.throws(() => ms.saveClient(id, secret, expires));
+    env.PINN_MICROSOFT_TENANT = '../consumers';
+    assert.equal(ms.isAvailable(), false);
+  });
+})();
+
+function microsoftGraphMock(send) {
+  const calls = [], tokens = [], store = new Map();
+  const ms = loadModule('pinn-microsoft.js', {
+    $app: { store: () => store },
+    $http: { send(o) { calls.push(o); return send(o); } },
+    require(id) {
+      if (id.endsWith('/pinn-calendar-accounts.js')) return {
+        microsoftToken(u, k, force) { tokens.push(!!force); return 'test'; },
+        label(k) { return k === 'm365' ? 'Microsoft 365' : 'Outlook.com'; },
+      };
+      if (id.endsWith('/pinn-messages.js')) return { msg: (key, vals) => key + (vals && vals.provider || '') };
+      if (id.endsWith('/pinn-time.js')) return { clockOfFamily: () => loadModule('pinn-time.js').berlinClock() };
+      return loadModule(path.basename(id));
+    },
+  });
+  const acc = { kind: 'm365', calendarHref: '/graph/calendars/C', view: { shared: false, familyId: 'family' }, adapter: ms.adapterFor('user', 'm365') };
+  return { ms, acc, calls, tokens };
+}
+
+(function microsoftGraph() {
+  const root = 'https://graph.microsoft.com/v1.0';
+  const page = (value, next) => ({ statusCode: 200, json: { value, '@odata.nextLink': next } });
+  const download = a => a.adapter.download(a, '/graph/calendars/A/+=');
+  const failure = fn => { try { fn(); } catch (e) { return e.message; } return ''; };
+  test('Microsoft pages retain preferences and opaque IDs, shared events are redacted', () => {
+    const item = { type: 'singleInstance', iCalUId: 'uid', sensitivity: 'private', subject: 'Secret',
+      start: { dateTime: '2027-01-01T10:00:00' }, end: { dateTime: '2027-01-01T11:00:00' } };
+    const responses = [page([{ ...item, id: 'Ab' }], root + '/me/events?p=2'),
+      page([], root + '/me/events?p=3'), page([{ ...item, id: 'ab' }]), page([])];
+    const { acc, calls } = microsoftGraphMock(() => responses.shift());
+    acc.view.shared = true;
+    const result = download(acc);
+    return eq([result.map(r => r.href), calls.length, calls[0].url.includes('A%2F%2B%3D/events'),
+      calls.every(c => c.headers.Prefer.includes('IdType="ImmutableId"') && c.headers.Prefer.includes('outlook.timezone="Europe/Berlin"')),
+      JSON.stringify(result).includes('Secret')], [['/graph/events/Ab', '/graph/events/ab'], 4, true, true, false]);
+  });
+  test('Microsoft failed or off-host next page aborts the download', () => {
+    for (const next of [root + '/me/events?p=2', 'https://example.org/']) {
+      const { acc, calls } = microsoftGraphMock(o => o.url.includes('?p=2') ? { statusCode: 500 } : page([], next));
+      if (!failure(() => download(acc)) || calls.some(c => !c.url.startsWith(root + '/'))) return 'unexpected page';
+    }
+    return '';
+  });
+  test('Microsoft retries unauthorized requests once', () => {
+    for (const statusCode of [200, 401]) {
+      const { ms, tokens } = microsoftGraphMock(() => ({ statusCode: tokens.length === 1 ? 401 : statusCode, json: {} }));
+      const err = failure(() => ms.request('user', 'm365', 'GET', '/me'));
+      if (!!err !== (statusCode === 401) || eq(tokens, [false, true])) return 'unexpected retry';
+    }
+    return '';
+  });
+  test('Microsoft honors Retry-After across calls', () => {
+    const { acc, calls } = microsoftGraphMock(() => ({ statusCode: 429, headers: { 'Retry-After': ['120'] } }));
+    return eq([failure(() => download(acc)), failure(() => download(acc)), calls.length], ['srv.msBusy', 'srv.msBusy', 1]);
+  });
+  test('Microsoft sharing clears private copies first', () => {
+    const drop = loadModule('pinn-calendars.js').mustDropMirror;
+    return eq(['microsoft', 'm365', 'google'].map(k => drop(false, true, k)), [true, true, false]) ||
+      eq([drop(true, false, 'm365'), drop(true, true, 'microsoft')], [false, false]);
+  });
+})();
+
 r.info(tests + ' unit tests');
 
 

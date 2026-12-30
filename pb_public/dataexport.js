@@ -57,7 +57,7 @@
       finance_documents: 'Vertragsdokumente', documents: 'Dokumente', pinnwand_bilder: 'Pinnwand-Bilder',
       calendars: 'Eigene Kalender', calendar_events: 'Termine', waste_calendars: 'Müllkalender',
       ortung: 'Orte & Ortung', residence: 'Zuhause', smarthome_credentials: 'Smarthome',
-      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'LIESMICH.txt',
     readme: [
@@ -109,7 +109,7 @@
       finance_documents: 'Contract documents', documents: 'Documents', pinnwand_bilder: 'Board pictures',
       calendars: 'Own calendars', calendar_events: 'Events', waste_calendars: 'Waste calendar',
       ortung: 'Places & location', residence: 'Home', smarthome_credentials: 'Smart home',
-      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -161,7 +161,7 @@
       finance_documents: 'Documents de contrats', documents: 'Documents', pinnwand_bilder: 'Images du tableau',
       calendars: 'Calendriers personnels', calendar_events: 'Rendez-vous', waste_calendars: 'Calendrier des déchets',
       ortung: 'Lieux et localisation', residence: 'Domicile', smarthome_credentials: 'Maison connectée',
-      dashboard_backgrounds: 'Tableau de bord', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Tableau de bord', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'LISEZMOI.txt',
     readme: [
@@ -213,7 +213,7 @@
       finance_documents: 'Documentos de contratos', documents: 'Documentos', pinnwand_bilder: 'Imágenes del tablón',
       calendars: 'Calendarios propios', calendar_events: 'Citas', waste_calendars: 'Calendario de basura',
       ortung: 'Lugares y ubicación', residence: 'Casa', smarthome_credentials: 'Hogar inteligente',
-      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'LEEME.txt',
     readme: [
@@ -293,7 +293,7 @@
       smarthome_credentials: 'Smart home',
       dashboard_backgrounds: 'Dashboard',
       apple_credentials: 'iCloud',
-      google_credentials: 'Google',
+      google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'LEGGIMI.txt',
     readme: [
@@ -372,7 +372,7 @@
       smarthome_credentials: 'Casa inteligente',
       dashboard_backgrounds: 'Painel',
       apple_credentials: 'iCloud',
-      google_credentials: 'Google',
+      google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'LEIAME.txt',
     readme: [
@@ -451,7 +451,7 @@
       smarthome_credentials: '智能家居',
       dashboard_backgrounds: '看板',
       apple_credentials: 'iCloud',
-      google_credentials: 'Google',
+      google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: '说明.txt',
     readme: [
@@ -530,7 +530,7 @@
       smarthome_credentials: 'スマートホーム',
       dashboard_backgrounds: 'ダッシュボード',
       apple_credentials: 'iCloud',
-      google_credentials: 'Google',
+      google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'はじめにお読みください.txt',
     readme: [
@@ -582,7 +582,7 @@
       finance_documents: 'Документы договоров', documents: 'Документы', pinnwand_bilder: 'Изображения доски',
       calendars: 'Свои календари', calendar_events: 'События', waste_calendars: 'Календарь вывоза мусора',
       ortung: 'Места и геолокация', residence: 'Дом', smarthome_credentials: 'Умный дом',
-      dashboard_backgrounds: 'Панель', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Панель', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -661,7 +661,7 @@
       smarthome_credentials: '스마트홈',
       dashboard_backgrounds: '대시보드',
       apple_credentials: 'iCloud',
-      google_credentials: 'Google',
+      google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: '읽어보세요.txt',
     readme: [
@@ -714,7 +714,7 @@
       finance_documents: 'Contractdocumenten', documents: 'Documenten', pinnwand_bilder: 'Prikbordafbeeldingen',
       calendars: 'Eigen agenda’s', calendar_events: 'Afspraken', waste_calendars: 'Afvalkalender',
       ortung: 'Plaatsen & locatie', residence: 'Thuis', smarthome_credentials: 'Smart home',
-      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -768,7 +768,7 @@
       finance_documents: "Sözleşme belgeleri", documents: "Belgeler", pinnwand_bilder: "Pano resimleri",
       calendars: "Kendi takvimleri", calendar_events: "Etkinlikler", waste_calendars: "Atık takvimi",
       ortung: "Yerler ve konum", residence: "Ev", smarthome_credentials: "Akıllı ev",
-      dashboard_backgrounds: "Gösterge paneli", apple_credentials: "iCloud", google_credentials: "Google",
+      dashboard_backgrounds: "Gösterge paneli", apple_credentials: "iCloud", google_credentials: "Google", microsoft_client: "Microsoft",
     },
     readmeName: "README.txt",
     readme: [
@@ -822,7 +822,7 @@
       finance_documents: "Dokumenty umów", documents: "Dokumenty", pinnwand_bilder: "Obrazy z tablicy",
       calendars: "Własne kalendarze", calendar_events: "Wydarzenia", waste_calendars: "Kalendarz odpadów",
       ortung: "Miejsca i lokalizacja", residence: "Dom", smarthome_credentials: "Inteligentny dom",
-      dashboard_backgrounds: "Panel", apple_credentials: "iCloud", google_credentials: "Google",
+      dashboard_backgrounds: "Panel", apple_credentials: "iCloud", google_credentials: "Google", microsoft_client: "Microsoft",
     },
     readmeName: "README.txt",
     readme: [
@@ -874,7 +874,7 @@
       finance_documents: 'Dokumenty ke smlouvám', documents: 'Dokumenty', pinnwand_bilder: 'Obrázky z nástěnky',
       calendars: 'Vlastní kalendáře', calendar_events: 'Události', waste_calendars: 'Kalendář odpadu',
       ortung: 'Místa a poloha', residence: 'Domov', smarthome_credentials: 'Chytrá domácnost',
-      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Dashboard', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -928,7 +928,7 @@
       finance_documents: 'Avtalsdokument', documents: 'Dokument', pinnwand_bilder: 'Anslagstavlans bilder',
       calendars: 'Egna kalendrar', calendar_events: 'Händelser', waste_calendars: 'Sopkalender',
       ortung: 'Platser och position', residence: 'Hem', smarthome_credentials: 'Smarta hem',
-      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -982,7 +982,7 @@
       finance_documents: 'Kontraktdokumenter', documents: 'Dokumenter', pinnwand_bilder: 'Opslagstavlens billeder',
       calendars: 'Egne kalendere', calendar_events: 'Begivenheder', waste_calendars: 'Skraldekalender',
       ortung: 'Steder og position', residence: 'Hjem', smarthome_credentials: 'Smart home',
-      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -1036,7 +1036,7 @@
       finance_documents: 'Kontraktdokumenter', documents: 'Dokumenter', pinnwand_bilder: 'Oppslagstavlens bilder',
       calendars: 'Egne kalendere', calendar_events: 'Avtaler', waste_calendars: 'Avfallskalender',
       ortung: 'Steder og posisjon', residence: 'Hjem', smarthome_credentials: 'Smarthus',
-      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Panel', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -1090,7 +1090,7 @@
       finance_documents: 'Sopimusasiakirjat', documents: 'Asiakirjat', pinnwand_bilder: 'Ilmoitustaulun kuvat',
       calendars: 'Omat kalenterit', calendar_events: 'Tapaamiset', waste_calendars: 'Jätekalenteri',
       ortung: 'Paikat ja sijainti', residence: 'Koti', smarthome_credentials: 'Älykoti',
-      dashboard_backgrounds: 'Paneeli', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Paneeli', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -1144,7 +1144,7 @@
       finance_documents: 'Szerződéses dokumentumok', documents: 'Dokumentumok', pinnwand_bilder: 'Faliújság-képek',
       calendars: 'Saját naptárak', calendar_events: 'Időpontok', waste_calendars: 'Hulladéknaptár',
       ortung: 'Helyek és helyzet', residence: 'Otthon', smarthome_credentials: 'Okosotthon',
-      dashboard_backgrounds: 'Műszerfal', apple_credentials: 'iCloud', google_credentials: 'Google',
+      dashboard_backgrounds: 'Műszerfal', apple_credentials: 'iCloud', google_credentials: 'Google', microsoft_client: 'Microsoft',
     },
     readmeName: 'README.txt',
     readme: [
@@ -1197,7 +1197,7 @@
       finance_documents: "Документи договорів", documents: "Документи", pinnwand_bilder: "Зображення з дошки",
       calendars: "Власні календарі", calendar_events: "Події", waste_calendars: "Календар вивезення сміття",
       ortung: "Місця й місцезнаходження", residence: "Дім", smarthome_credentials: "Розумний дім",
-      dashboard_backgrounds: "Панель", apple_credentials: "iCloud", google_credentials: "Google",
+      dashboard_backgrounds: "Панель", apple_credentials: "iCloud", google_credentials: "Google", microsoft_client: "Microsoft",
     },
     readmeName: "README.txt",
     readme: [

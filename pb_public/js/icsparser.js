@@ -161,7 +161,7 @@ function parseICS(icsText) {
           startDate: startDateStr,
           time: cur.dt.time,
           endTime,
-          title: cur.summary || tk('common.untitled'),
+          title: cur.summary === 'Private appointment' && typeof i18nT === 'function' ? i18nT(cur.summary) : cur.summary || tk('common.untitled'),
           rrule: cur.rrule || null,
           series: cur.series,
           exdates: cur.exdates || null,

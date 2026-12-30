@@ -1,7 +1,7 @@
 // pb_hooks/pinn-calendar-accounts.js
 // Not a *.pb.js file -> it is NOT loaded automatically as a hook, only pulled in via require().
 //
-// Personal calendar accounts PER PROFILE (iCloud, Google and - since 1.182.0 - an own CalDAV server).
+// Personal calendar accounts per profile (iCloud, Google, CalDAV, Outlook.com and Microsoft 365).
 //
 // Every profile (except guests) connects their OWN iCloud and/or Google account and ticks the
 // calendars from it (pinn-calendars.js): "For me" (only this profile sees them) or "Family"
@@ -23,7 +23,7 @@
 // English message for the app, translated there (since 2.0.0, pinn-messages.js)
 function srvMsg(key, vals) { return require(`${__hooks}/pinn-messages.js`).msg(key, vals); }
 const COL = "calendar_accounts";
-const KINDS = ["apple", "google", "caldav"];
+const KINDS = ["apple", "google", "caldav", "microsoft", "m365"];
 // Service account for Google calendars (since 2.7.0, pinn-google-service.js). A record of its own next to "google": the sign-in
 // there also carries the contacts, which a service account cannot read. For the calendars the service account goes first as
 // soon as it is "active"; calendars linked before stay linked, because their address at Google is the same.
@@ -47,11 +47,16 @@ function findCol(name) {
 }
 function apple() { return require(`${__hooks}/pinn-apple.js`); }
 function google() { return require(`${__hooks}/pinn-google.js`); }
+function microsoft() { return require(`${__hooks}/pinn-microsoft.js`); }
 function cs() { return require(`${__hooks}/calendar-sync.js`); }
 function caldav() { return require(`${__hooks}/pinn-caldav.js`); }
 function validId(id) { return /^[a-z0-9]{15}$/.test(String(id || "")); }
 function validKind(kind) { return KINDS.indexOf(String(kind || "")) !== -1; }
-function label(kind) { return kind === "google" ? "Google" : kind === "caldav" ? "CalDAV" : "iCloud"; }
+function label(kind) {
+    if (kind === "microsoft") return "Outlook.com";
+    if (kind === "m365") return "Microsoft 365";
+    return kind === "google" ? "Google" : kind === "caldav" ? "CalDAV" : "iCloud";
+}
 
 function storeGet(key) { try { return $app.store().get(key); } catch (e) { return null; } }
 function storeSet(key, value) { try { $app.store().set(key, value); } catch (e) { /* optional */ } }
@@ -62,6 +67,10 @@ function setError(userId, kind, msg) { storeSet(errKey(userId, kind), String(msg
 function clearError(userId, kind) { storeRemove(errKey(userId, kind)); }
 function getError(userId, kind) { const v = storeGet(errKey(userId, kind)); return v ? String(v) : ""; }
 function clearCaches(userId, kind) {
+    if (kind === "microsoft" || kind === "m365") {
+        storeRemove(microsoftKey(userId, kind));
+        storeRemove("msRetry:" + userId + ":" + kind);
+    }
     if (kind === "google") {
         storeRemove("pinnGoogleUTok:" + userId);
         storeRemove("pinnGoogleUCals:" + userId);
@@ -84,6 +93,8 @@ function ensureCollection() {
         CLOSED_RULES.forEach(k => {
             if (col[k] !== null && col[k] !== undefined) { col[k] = null; changed = true; }
         });
+        const secret = col.fields.getByName("secret");
+        if (secret && secret.max > 0 && secret.max < 10000) { secret.max = 10000; changed = true; }
         // Since 1.182.0: address of an own CalDAV server
         let hasServer = false;
         try { hasServer = !!col.fields.getByName("server"); } catch (e) { hasServer = false; }
@@ -95,7 +106,7 @@ function ensureCollection() {
         }
         if (changed) {
             $app.save(col);
-            console.log("[Calendar accounts] Collection \"" + COL + "\" adjusted (rules locked / field \"server\").");
+            console.log("[Calendar accounts] Collection \"" + COL + "\" adjusted.");
         }
         return col;
     }
@@ -109,7 +120,7 @@ function ensureCollection() {
             { name: "profile", type: "relation", collectionId: users.id, cascadeDelete: true, maxSelect: 1, minSelect: 0, required: true },
             { name: "kind", type: "text", max: 10, required: true },
             { name: "account", type: "text", max: 200, hidden: true },
-            { name: "secret", type: "text", max: 4000, hidden: true },
+            { name: "secret", type: "text", max: 10000, hidden: true },
             { name: "server", type: "text", max: 500, hidden: true },
             { name: "created", type: "autodate", onCreate: true, onUpdate: false },
             { name: "updated", type: "autodate", onCreate: true, onUpdate: true },
@@ -347,6 +358,67 @@ function saveGoogle(userId, accountName, refreshToken, accessToken, ttlMs, calen
     }
 }
 
+// Access tokens live in memory. Store each replacement refresh token encrypted on its original record.
+function microsoftKey(userId, kind) { return "pinnMicrosoftToken:" + userId + ":" + kind; }
+function microsoftStamp(rec) {
+    return rec ? rec.id + ":" + $security.sha256(rec.getString("secret")) : "";
+}
+function saveMicrosoft(userId, kind, accountName, refreshToken, token, ttlMs) {
+    if (!validId(userId) || !microsoft().isMicrosoft(kind)) throw new Error(srvMsg("srv.invalidProfile"));
+    const rec = upsert(userId, kind, accountName, refreshToken);
+    clearCaches(userId, kind);
+    storeSet(microsoftKey(userId, kind), { token, exp: Date.now() + ttlMs, stamp: microsoftStamp(rec) });
+}
+function microsoftToken(userId, kind, forceNew) {
+    if (!microsoft().isMicrosoft(kind)) throw new Error(srvMsg("srv.unknownAccountKind"));
+    const key = microsoftKey(userId, kind), cached = forceNew ? null : storeGet(key);
+    const rec = findRec(userId, kind);
+    if (!rec) throw new Error(srvMsg("srv.msNoAccount"));
+    if (cached && cached.token && cached.stamp === microsoftStamp(rec) && cached.exp - 60000 > Date.now()) return String(cached.token);
+    const refresh = secretOf(rec);
+    if (!refresh) { setError(userId, kind, srvMsg(BROKEN_SECRET)); throw new Error(srvMsg(BROKEN_SECRET)); }
+    const original = microsoftStamp(rec);
+    let result, failure;
+    try { result = microsoft().refresh(kind, refresh); }
+    catch (e) { failure = e; }
+
+    // The network call may outlive a disconnect, a new sign-in or another refresh.
+    // Compare and rotate in one transaction. Only reuse a concurrent refresh of this exact record.
+    let token = "";
+    try {
+        $app.runInTransaction(tx => {
+            const current = tx.findFirstRecordByFilter(COL, "profile = {:u} && kind = {:a}", { u: userId, a: kind });
+            const stamp = microsoftStamp(current);
+            if (stamp !== original) {
+                const winner = storeGet(key);
+                if (winner && winner.previous === original && winner.stamp === stamp && winner.exp > Date.now()) token = winner.token;
+                return;
+            }
+            if (failure) {
+                storeRemove(key);
+                setError(userId, kind, failure.message);
+                return;
+            }
+            if (result.refreshToken && result.refreshToken !== refresh) {
+                current.set("secret", apple().encrypt(result.refreshToken));
+                tx.save(current);
+            }
+            token = result.token;
+            storeSet(key, { token, exp: Date.now() + result.ttlMs, stamp: microsoftStamp(current), previous: original });
+            clearError(userId, kind);
+        });
+    } catch (e) {
+        const fresh = findRec(userId, kind);
+        if (!fresh) throw new Error(srvMsg("srv.msNoAccount"));
+        if (microsoftStamp(fresh) !== original) throw new Error(srvMsg("srv.msSignInAgain"));
+        if (failure) throw failure;
+        console.log("[Calendar accounts] Could not store the renewed Microsoft refresh token.");
+        return result.token;
+    }
+    if (!token) throw failure || new Error(srvMsg("srv.msSignInAgain"));
+    return token;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Own CalDAV server (pinn-caldav.js)
 // ---------------------------------------------------------------------------------------------
@@ -408,6 +480,7 @@ function account(userId, kind, forceFresh) {
     if (kind === "google") return googleAccount(userId, forceFresh);
     if (kind === "apple") return appleAccount(userId, forceFresh);
     if (kind === "caldav") return caldavAccount(userId, forceFresh);
+    if (microsoft().isMicrosoft(kind)) return microsoft().account(userId, kind);
     throw new Error(srvMsg("srv.unknownAccountKind"));
 }
 
@@ -424,7 +497,7 @@ function calendarsOut(acc) {
     return (acc.calendars || []).map(c => ({
         name: displayName(acc, c.name),
         href: String(c.href),
-        readOnly: (acc.kind === "google" || acc.kind === "caldav") ? c.writable === false : false,
+        readOnly: acc.kind !== "apple" && c.writable === false,
     }));
 }
 
@@ -444,7 +517,7 @@ function hasCalendars(userId, kind) {
 
 // Status for the app (never the password or token). origin: address of the app (for the redirect URI
 // that is shown if Google is not set up)
-function status(userId, origin) {
+function status(userId, origin, isAdmin) {
     const a = findRec(userId, "apple");
     const g = findRec(userId, "google");
     const d = findRec(userId, "caldav");
@@ -454,8 +527,17 @@ function status(userId, origin) {
     try { available = google().isAvailable(); } catch (e) { available = false; }
     try { source = google().clientSource(); } catch (e) { source = ""; }
     try { redirectUri = google().redirectUriInfo(origin); } catch (e) { redirectUri = ""; }
+    const ms = microsoft(), client = ms.clientInfo(isAdmin, origin), msAvailable = ms.isAvailable();
+    const msStatus = kind => {
+        const rec = findRec(userId, kind);
+        return {
+            available: msAvailable, connected: !!(rec && rec.getString("secret")), account: rec ? rec.getString("account") : "",
+            error: rec ? getError(userId, kind) : "", client,
+        };
+    };
     const s = serviceRec(userId), sOn = !!s && s.getString("server") === "active", signedIn = !!(g && g.getString("secret"));
     return {
+        microsoft: msStatus("microsoft"), m365: msStatus("m365"),
         apple: { connected: !!(a && a.getString("secret")), account: a ? a.getString("account") : "", error: a ? getError(userId, "apple") : "" },
         google: {
             // connected / account / error: what the calendars come from; signIn: the own Google account (also for the contacts)
@@ -475,7 +557,7 @@ function status(userId, origin) {
 // Sign-in data of an iCloud or CalDAV account for server modules that speak CardDAV with it (since 2.4.0, add-on "contacts"):
 // { kind, server, user, password, key }. Stays on the server. Google: googleToken(userId, forceNew).
 function credentials(userId, kind) {
-    const rec = kind === "google" ? null : findRec(userId, kind);
+    const rec = kind === "apple" || kind === "caldav" ? findRec(userId, kind) : null;
     if (!rec || !rec.getString("secret")) throw new Error(srvMsg(kind === "caldav" ? MISSING_CALDAV : MISSING_APPLE));
     const pw = secretOf(rec);
     if (!pw) throw new Error(srvMsg(BROKEN_SECRET));
@@ -532,7 +614,7 @@ function setup() {
 module.exports = {
     COL, KINDS, SERVICE, hasCalendars, saveService, addServiceCalendar, serviceActive, setServiceActive, serviceAccount, label, validKind, setup, ensureCollection,
     saveApple, saveGoogle, saveCaldav, account, listCalendars, displayName, isConnected, status, remove, removeAll, accountName, maskAccount, credentials, googleToken,
-    setError, clearError, getError,
+    setError, clearError, getError, saveMicrosoft, microsoftToken,
 };
 
 // Former German export names, kept so that add-ons written before 1.193.0 keep working (see MIGRATION-2.0.md).
