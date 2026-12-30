@@ -216,6 +216,7 @@ function discoverReminders(email, password) {
 // resource can contain several VEVENT blocks (e.g. for recurring events with
 // exception events), which then share the same href.
 function downloadCalendarEvents(host, xmlHeaders, href, acc) {
+    if (acc && acc.adapter) return acc.adapter.download(acc, href);
     const icsRes = accSend(acc, {
         url: acc && acc.dav ? accUrl(acc, href) : resolveHref(host, href),
         method: "REPORT",
@@ -255,6 +256,7 @@ function downloadCalendarEvents(host, xmlHeaders, href, acc) {
 
 // Change marker of one calendar (ctag, otherwise sync-token) of iCloud, Google or an own CalDAV server; "" if there is none
 function changeTag(acc, href) {
+    if (acc && acc.adapter) return "";
     try {
         const res = accSend(acc, {
             url: acc && acc.dav ? accUrl(acc, href) : resolveHref(acc.host, href),
@@ -389,6 +391,7 @@ function collectionUrl(acc, cal) {
 }
 // Make addresses comparable (Google returns "@" sometimes as %40, sometimes directly)
 function normUrl(u) {
+    if (typeof u === "string" && u.indexOf("/graph/") === 0) return u;
     let s = String(u || "");
     try { s = decodeURIComponent(s); } catch (e) { /* leave as is */ }
     return s.toLowerCase();
@@ -448,6 +451,7 @@ function sendDelete(acc, url) {
 function createEventInAccount(acc, calendarName, ev) {
     const cal = calendarIn(acc, calendarName);
     const uid = newEventUid(ev);
+    if (acc.adapter) return { uid: uid, href: acc.adapter.create(acc, cal, uid, ev) };
     const icsBody = buildVEventICS(uid, utcStampNow(), ev, acc.kind === "google" ? cal.timeZone : "");
     try {
         putIcs(acc, resourceUrlFor(acc, cal, uid), icsBody);
@@ -458,6 +462,7 @@ function createEventInAccount(acc, calendarName, ev) {
 }
 
 function fetchRawEventInAccount(acc, href) {
+    if (acc && acc.adapter) return acc.adapter.raw(acc, href);
     const url = accUrl(acc, href);
     const res = accSend(acc, {
         url: url, method: "GET", timeout: 30,
@@ -472,6 +477,7 @@ function fetchRawEventInAccount(acc, href) {
 }
 
 function deleteEventInAccount(acc, eventHref) {
+    if (acc && acc.adapter) return acc.adapter.remove(acc, eventHref);
     const fullUrl = accUrl(acc, eventHref);
     console.log("[Calendar] Sending DELETE (" + providerLabel(acc) + ") to: " + fullUrl);
     const res = sendDelete(acc, fullUrl);
@@ -490,6 +496,7 @@ function deleteEventInAccount(acc, eventHref) {
 // between iCloud and Google): create anew in the target calendar (same UID) and then delete the old one.
 function updateEventAcrossAccounts(src, dst, eventHref, uid, ev) {
     const targetCal = calendarIn(dst, ev.calendarName);
+    if (src.adapter) return src.adapter.update(src, targetCal, eventHref, uid, ev);
     const targetCalUrl = collectionUrl(dst, targetCal);
     const oldFullUrl = accUrl(src, eventHref);
     const icsBody = buildVEventICS(uid, utcStampNow(), ev, dst.kind === "google" ? targetCal.timeZone : "");

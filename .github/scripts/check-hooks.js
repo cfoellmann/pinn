@@ -1115,6 +1115,28 @@ function hookFile(name) {
   });
 }
 
+(function calendarAdapter() {
+  const cs = loadModule('calendar-sync.js', { $http: forbidden('$http') });
+  const calls = [];
+  const adapter = { download: (a, h) => { calls.push('download ' + h); return [{ href: '/graph/events/A', veventBlocks: ['x'] }]; },
+    create: (a, c, uid) => { calls.push('create ' + uid); return '/graph/events/New'; },
+    update: (a, c, h) => { calls.push('update ' + h); return true; },
+    remove: (a, h) => { calls.push('remove ' + h); return true; }, raw: () => 'BEGIN:VEVENT\r\nEND:VEVENT' };
+  const acc = { kind: 'm365', adapter, calendars: [{ name: 'Home', href: '/graph/calendars/C' }] };
+  const ev = { clientUid: 'pinn-test-1', calendarName: 'Home' };
+  test('adapter – reads and writes never touch CalDAV', () => eq([
+    cs.downloadCalendarEvents('', {}, '/graph/calendars/C', acc)[0].href, cs.changeTag(acc, '/graph/calendars/C'),
+    cs.createEventInAccount(acc, 'Home', ev), cs.updateEventAcrossAccounts(acc, acc, '/graph/events/A', 'u', ev),
+    cs.deleteEventInAccount(acc, '/graph/events/A'), calls],
+    ['/graph/events/A', '', { uid: 'pinn-test-1', href: '/graph/events/New' }, true, true,
+     ['download /graph/calendars/C', 'create pinn-test-1', 'update /graph/events/A', 'remove /graph/events/A']]));
+  test('normUrl() – Graph addresses keep upper and lower case, others do not', () => eq(
+    [cs.normUrl('/graph/events/AbC'), cs.normUrl('/graph/events/ABc'), cs.normUrl('/caldav/v2/Me%40x.com/')],
+    ['/graph/events/AbC', '/graph/events/ABc', '/caldav/v2/me@x.com/']));
+  test('adapter raw event', () => eq(cs.fetchRawEventInAccount(acc, '/graph/events/A'), 'BEGIN:VEVENT\r\nEND:VEVENT'));
+  test('Graph addresses remain opaque', () => eq(cs.normUrl('/graph/events/A%2Fb'), '/graph/events/A%2Fb'));
+})();
+
 r.info(tests + ' unit tests');
 
 

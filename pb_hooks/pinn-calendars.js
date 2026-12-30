@@ -701,7 +701,9 @@ function linkedAccount(cal) {
     return accountsLib().account(cal.getString("owner"), cal.getString("source"));
 }
 function linkedTarget(cal) {
-    const acc = linkedAccount(cal);
+    const acc = Object.assign({}, linkedAccount(cal), {
+        view: { shared: cal.getBool("shared") || membersOf(cal).length > 0, familyId: cal.getString("family") }
+    });
     const c = findExternCal(acc, cal.getString("external"));
     if (!c) {
         throw new Error(srvMsg("srv.linkedCalGone", { name: cal.getString("external_name") || cal.getString("name"),
@@ -1034,7 +1036,7 @@ function writeTerm(familyId, cal, uid, ev, term) {
         } else {
             const r = cs().createEventInAccount(t.acc, t.c.name, Object.assign({}, evx, { clientUid: uid }));
             uid = r.uid;
-            term.set("external", hrefPath(cs().resourceUrlFor(t.acc, t.c, uid)));
+            term.set("external", r.href || hrefPath(cs().resourceUrlFor(t.acc, t.c, uid)));
         }
     } else {
         term.set("external", "");
