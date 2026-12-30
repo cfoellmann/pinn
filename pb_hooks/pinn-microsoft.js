@@ -207,7 +207,7 @@ module.exports = {
     startAuth, finishAuth, refresh, safeMessage,
 };
 
-const WRITES = false;
+const WRITES = true;
 function msError(key, params) { return new Error(srvMsg(key, params)); }
 
 function request(userId, kind, method, path, body, prefer, extraHeaders) {
@@ -264,7 +264,10 @@ function graphPath(href, collection) {
     return "/me/" + collection + "/" + encodeURIComponent(id);
 }
 function calendarPath(href) { return graphPath(href, "calendars"); }
-function eventPath(href) { return graphPath(href, "events"); }
+function eventPath(href, opts) {
+    // Immutable IDs survive a move. A stale mirror must not grant access outside the selected calendar.
+    return calendarPath(opts.calendarHref) + graphPath(href, "events").slice(3);
+}
 
 function graphOptions(acc) {
     const clock = require(`${__hooks}/pinn-time.js`).clockOfFamily(acc.view.familyId);
@@ -273,15 +276,113 @@ function graphOptions(acc) {
     const instant = (years, delta) => new Date(clock.toUtc(now.y + years, now.m, now.d + delta, 0)).toISOString();
     if (!/^[A-Za-z0-9_+./-]+$/.test(clock.zone)) throw msError("srv.msBusy");
     return {
-        from: day(-1, 0), to: day(2, 0), today: now.iso, zone: clock.zone,
+        calendarHref: acc.calendarHref, from: day(-1, 0), to: day(2, 0), today: now.iso, zone: clock.zone,
         start: instant(-1, 0), end: instant(2, 1),
         prefer: 'outlook.timezone="' + clock.zone + '", outlook.body-content-type="text"',
         toWall: ms => ms + clock.offsetMs(ms), redact: acc.view.shared, privateTitle: srvMsg("srv.privateEvent"),
     };
 }
 
+function writeAdapter(userId, kind) {
+    const convert = require(`${__hooks}/pinn-microsoft-events.js`);
+    const expand = "$expand=" + encodeURIComponent("singleValueExtendedProperties($filter=id eq '" + convert.PROP + "')");
+
+    // The local mirror may predate a new attendee or a change to private.
+    // Pin each write to the version that passed the live checks.
+    function live(href, opts, allowMissing) {
+        const path = eventPath(href, opts);
+        let item;
+        try { item = request(userId, kind, "GET", path + "?" + expand, null, opts.prefer); }
+        catch (err) {
+            if (allowMissing && err.status === 404) return null;
+            throw err;
+        }
+        const reason = convert.refusal(item, opts.redact);
+        if (reason) {
+            const key = { meeting: "srv.msMeeting", private: "srv.msPrivate", series: "srv.msSeries" }[reason];
+            const err = msError(key);
+            err.pinnCode = "event_" + reason;
+            throw err;
+        }
+        // An exception can have its own attendees. Refuse changes to the whole series
+        // unless Graph confirms that there are no exceptions on this version.
+        if (item.type === "seriesMaster") {
+            const details = request(userId, kind, "GET", path + "?$select=id,exceptionOccurrences&$expand=exceptionOccurrences", null, opts.prefer);
+            if (!Array.isArray(details.exceptionOccurrences) || details.exceptionOccurrences.length ||
+                details["exceptionOccurrences@odata.nextLink"] || details["@odata.etag"] !== item["@odata.etag"]) {
+                const err = msError("srv.msSeries");
+                err.pinnCode = "event_series";
+                throw err;
+            }
+        }
+        const tag = item["@odata.etag"];
+        if (!Array.isArray(item.attendees) || typeof tag !== "string" || !tag || tag === "*") throw msError("srv.msBusy");
+        return { path, item, headers: { "If-Match": tag } };
+    }
+
+    function send(method, path, body, opts, headers) {
+        try {
+            return request(userId, kind, method, path, body, opts.prefer, headers);
+        } catch (e) {
+            if (method === "DELETE" && e.status === 404) return {};
+            if (!e.status || [401, 429, 503].includes(e.status)) throw e;
+            const key = { POST: "srv.createInFailed", PATCH: "srv.updateInFailed", DELETE: "srv.deleteInFailed" }[method];
+            throw msError(key, { provider: accounts().label(kind), status: e.status });
+        }
+    }
+
+    return {
+        create(acc, cal, uid, ev) {
+            const opts = graphOptions(acc);
+            const path = calendarPath(cal.href) + "/events";
+            // A previous POST can have succeeded even when its reply was lost.
+            // Graph matches property values case-insensitively. Check the exact UID here.
+            const filter = "singleValueExtendedProperties/any(p:p/id eq '" + convert.PROP +
+                "' and p/value eq '" + uid.replace(/'/g, "''") + "')";
+            const found = pages(userId, kind, path + "?$filter=" + encodeURIComponent(filter) + "&" + expand, opts.prefer);
+            for (let item of found) {
+                if (!item.id) throw msError("srv.msBusy");
+                const href = "/graph/events/" + item.id;
+                if (!item.singleValueExtendedProperties) {
+                    item = request(userId, kind, "GET", eventPath(href, opts) + "?" + expand, null, opts.prefer);
+                }
+                const prop = (item.singleValueExtendedProperties || []).find(p => p.id === convert.PROP);
+                if (!prop) throw msError("srv.msBusy");
+                if (prop.value === uid) {
+                    const current = live(href, opts);
+                    acc.recoveredBlock = convert.masterBlock(current.item, opts);
+                    return href;
+                }
+            }
+            const created = send("POST", path, convert.toGraph(ev, opts.zone, uid), opts);
+            if (!created.id) throw msError("srv.msBusy");
+            return "/graph/events/" + created.id;
+        },
+        update(acc, cal, href, uid, ev) {
+            const opts = graphOptions(acc);
+            const current = live(href, opts);
+            const patch = convert.patchFor(current.item, ev, opts.zone, opts);
+            if (Object.keys(patch).length) send("PATCH", current.path, patch, opts, current.headers);
+            return true;
+        },
+        remove(acc, href, keep) {
+            const opts = graphOptions(acc);
+            const current = live(href, opts, true);
+            if (!current) return true;
+            if (keep) keep.ics = convert.masterBlock(current.item, opts);
+            send("DELETE", current.path, null, opts, current.headers);
+            return true;
+        },
+        raw(acc, href) {
+            const opts = graphOptions(acc);
+            return convert.masterBlock(live(href, opts).item, opts);
+        },
+    };
+}
+
 function adapterFor(userId, kind) {
     return {
+        ...writeAdapter(userId, kind),
         download(acc, href) {
             const opts = graphOptions(acc);
             const convert = require(`${__hooks}/pinn-microsoft-events.js`);

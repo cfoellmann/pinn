@@ -737,6 +737,11 @@ function linkedTarget(cal) {
         throw new Error(srvMsg("srv.linkedCalGone", { name: cal.getString("external_name") || cal.getString("name"),
             provider: accountsLib().label(cal.getString("source")) }));
     }
+    if (acc.adapter) {
+        // Display names are not unique. Restrict subsequent lookups to this exact address.
+        acc.calendarHref = c.href;
+        acc.calendars = [c];
+    }
     return { acc: acc, c: c };
 }
 function uidOfIcs(ics) {
@@ -1063,7 +1068,9 @@ function assertEditable(e, target) {
 // Write an event into a calendar. term = existing record in THIS calendar (change) or
 // null (new). Linked calendars: first create/change at iCloud/Google, then mirror here
 // (the next sync fetches the final version from there).
-function writeTerm(familyId, cal, uid, ev, term) {
+function writeTerm(familyId, cal, uid, ev, term, outcome) {
+    const existingId = term && term.id;
+    let recoveredBlock;
     if (!term) {
         term = new Record(findCol(COL_TER));
         term.set("family", familyId);
@@ -1071,12 +1078,14 @@ function writeTerm(familyId, cal, uid, ev, term) {
     if (isLinked(cal)) {
         if (cal.getBool("read_only")) throw new Error(srvMsg("srv.calReadOnly", { name: cal.getString("name") || "–" }));
         const t = linkedTarget(cal);
+        if (t.acc.adapter && !t.c.writable) throw new Error(srvMsg("srv.calReadOnly", { name: t.c.name }));
         const evx = Object.assign({}, ev, { calendarName: t.c.name });
         const ext = term.getString("external");
         if (ext) {
             cs().updateEventAcrossAccounts(t.acc, t.acc, ext, uid, evx);
         } else {
             const r = cs().createEventInAccount(t.acc, t.c.name, Object.assign({}, evx, { clientUid: uid }));
+            recoveredBlock = t.acc.recoveredBlock;
             uid = r.uid;
             term.set("external", r.href || hrefPath(cs().resourceUrlFor(t.acc, t.c, uid)));
         }
@@ -1085,16 +1094,28 @@ function writeTerm(familyId, cal, uid, ev, term) {
     }
     term.set("calendar", cal.id);
     term.set("uid", uid);
-    term.set("ics", buildVEvent(uid, ev));
-    $app.save(term);
+    term.set("ics", recoveredBlock || buildVEvent(uid, ev));
+    if (microsoftCalendar(cal)) {
+        $app.runInTransaction(tx => {
+            const current = tx.findRecordById(COL_CAL, cal.id);
+            if (reachOf(current).isPrivate !== reachOf(cal).isPrivate) throw new Error(srvMsg("srv.msBusy"));
+            if (existingId) tx.findRecordById(COL_TER, existingId);
+            tx.save(term);
+        });
+    } else $app.save(term);
+    if (outcome) outcome.created = !existingId && !recoveredBlock;
     return term;
 }
 
 // Remove an event - for linked calendars also at iCloud/Google
-function removeTerm(term, cal) {
+function removeTerm(term, cal, keep) {
     if (cal && isLinked(cal) && term.getString("external")) {
         if (cal.getBool("read_only")) throw new Error(srvMsg("srv.calReadOnly", { name: cal.getString("name") || "–" }));
-        cs().deleteEventInAccount(linkedAccount(cal), term.getString("external"));
+        if (microsoftCalendar(cal)) {
+            const { acc, c } = linkedTarget(cal);
+            if (!c.writable) throw new Error(srvMsg("srv.calReadOnly", { name: c.name }));
+            acc.adapter.remove(acc, term.getString("external"), keep);
+        } else cs().deleteEventInAccount(linkedAccount(cal), term.getString("external"));
     }
     $app.delete(term);
 }
@@ -1114,13 +1135,23 @@ function createEvent(e, ev) {
 
 // Change an existing event - also move between own (local and linked) calendars and the
 // family calendars from iCloud/Google.
+function liveMicrosoftBlock(src) {
+    const t = linkedTarget(src.cal);
+    if (!t.c.writable) throw new Error(srvMsg("srv.calReadOnly", { name: src.cal.getString("name") }));
+    const acc = t.acc;
+    return acc.adapter.raw(acc, src.term.getString("external"));
+}
 function updateEvent(e, href, uid, ev) {
     const familyId = userLib().familyOf(e);
     if (!familyId) throw new Error(srvMsg("srv.calOwnFamilyOnly"));
     const srcPinn = isPinnHref(href);
     const dstPinn = isPinnCalName(ev.calendarName);
     const calendarSync = cs();
-    const partial = (err) => new Error(srvMsg("srv.movePartialOwn", { error: err.message }));
+    const partial = err => {
+        const failure = new Error(srvMsg("srv.movePartialOwn", { error: err.message }));
+        if (err.pinnCode) failure.pinnCode = err.pinnCode;
+        return failure;
+    };
 
     if (srcPinn && dstPinn) {
         const src = accessibleTerm(e, href);
@@ -1134,7 +1165,8 @@ function updateEvent(e, href, uid, ev) {
             src.term.set("ics", buildVEvent(u, ev));
             $app.save(src.term);
         } else {
-            // iCloud/Google involved: create in the target, then remove the old version
+            // Refuse a locked source before creating anything in the destination.
+            if (microsoftCalendar(src.cal)) liveMicrosoftBlock(src);
             writeTerm(familyId, cal, u, ev, findTermInCal(cal.id, u));
             try { removeTerm(src.term, src.cal); } catch (err) { throw partial(err); }
         }
@@ -1144,6 +1176,7 @@ function updateEvent(e, href, uid, ev) {
         // Own calendar -> family calendar (iCloud/Google): create there, then delete here
         const src = accessibleTerm(e, href);
         const u = cleanUid(src.term.getString("uid"));
+        if (microsoftCalendar(src.cal)) liveMicrosoftBlock(src);
         calendarSync.createEventForFamily(familyId, ev.calendarName, Object.assign({}, ev, { clientUid: u }));
         try { removeTerm(src.term, src.cal); } catch (err) { throw partial(err); }
         try { calendarSync.syncCalendarFileOnly(familyId); } catch (err) { /* next sync */ }
@@ -1153,11 +1186,15 @@ function updateEvent(e, href, uid, ev) {
         // Family calendar -> own calendar: create here (same UID), then delete there
         const cal = writableCalendar(e, ev.calendarName);
         const u = cleanUid(uid) || newUid(ev);
-        const rec = writeTerm(familyId, cal, u, ev, findTermInCal(cal.id, u));
+        const outcome = {};
+        const rec = writeTerm(familyId, cal, u, ev, findTermInCal(cal.id, u), outcome);
         try {
             calendarSync.deleteEventForFamily(familyId, href);
         } catch (err) {
-            try { removeTerm(rec, cal); } catch (e2) { /* ignore */ }
+            // Never roll back a pre-existing or recovered Microsoft event.
+            if (!microsoftCalendar(cal) || outcome.created) {
+                try { removeTerm(rec, cal); } catch (e2) { /* ignore */ }
+            }
             throw new Error(srvMsg("srv.moveFailed", { error: err.message }));
         }
         try { calendarSync.syncCalendarFileOnly(familyId); } catch (err) { /* next sync */ }
@@ -1171,7 +1208,7 @@ function deleteEvent(e, href) {
     const reach = reachOf(t.cal);
     const kept = { href: href, ics: t.term.getString("ics"), calendarName: CAL_PREFIX + t.cal.id, private: !!(reach.isPrivate || reach.audience),
         local: isLinked(t.cal) ? null : { calendar: t.cal.id, uid: t.term.getString("uid") } };
-    removeTerm(t.term, t.cal);
+    removeTerm(t.term, t.cal, kept);
     require(`${__hooks}/pinn-trash.js`).keepEvent(e.auth, kept);   // since 2.9.0
     return true;
 }
@@ -1195,7 +1232,7 @@ function restoreLocal(e, calId, uid, ics) {
 
 function rawEvent(e, href) {
     const t = accessibleTerm(e, href);
-    return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//pinn//DE\r\n" + t.term.getString("ics") + "\r\nEND:VCALENDAR\r\n";
+    return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//pinn//DE\r\n" + (microsoftCalendar(t.cal) ? liveMicrosoftBlock(t) : t.term.getString("ics")) + "\r\nEND:VCALENDAR\r\n";
 }
 
 // ---------------------------------------------------------------------------------------------

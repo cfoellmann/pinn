@@ -1607,6 +1607,90 @@ function microsoftGraphMock(send) {
   });
 })();
 
+(function microsoftWrites() {
+  const cal = { href: '/graph/calendars/C', writable: true }, href = '/graph/events/A/+=', uid = 'pinn-shifts-7';
+  const ev = { title: 'Dentist', startDate: '2027-03-01', endDate: '2027-03-01', startTime: '09:00', endTime: '09:30',
+    allDay: false, alert: 'none', repeat: 'none', attendees: [{ name: 'Never forward' }] };
+  const M = loadModule('pinn-microsoft-events.js');
+  const item = { ...M.toGraph(ev, 'Europe/Berlin', uid), id: 'A/+=', type: 'singleInstance', '@odata.etag': 'W/"one"',
+    sensitivity: 'normal', attendees: [], isOrganizer: true };
+  const ok = json => ({ statusCode: 200, json });
+  const failure = fn => { try { fn(); } catch (e) { return e.pinnCode || e.message; } return ''; };
+  const update = (a, data) => a.adapter.update(a, cal, href, uid, data);
+  const methods = calls => calls.map(c => c.method);
+  test('Microsoft – every edit, move check and deletion checks the live event first', () => {
+    for (const [reason, changes] of [
+      ['meeting', { attendees: [{}] }], ['meeting', { isOrganizer: false }], ['private', { sensitivity: 'private' }],
+      ['series', { type: 'seriesMaster', recurrence: { pattern: { type: 'relativeMonthly', index: 'second', daysOfWeek: ['tuesday'], interval: 1 },
+        range: { type: 'noEnd', startDate: '2027-03-01' } } }],
+    ]) {
+      const { acc, calls } = microsoftGraphMock(() => ok({ ...item, ...changes }));
+      acc.view.shared = true;
+      const code = 'event_' + reason;
+      const error = eq([failure(() => update(acc, { ...ev, title: 'Changed' })), failure(() => acc.adapter.remove(acc, href)),
+        failure(() => acc.adapter.raw(acc, href)), methods(calls)], [code, code, code, ['GET', 'GET', 'GET']]);
+      if (error) return error;
+    }
+  });
+  test('Microsoft – unchanged event skips PATCH, changes and deletions require the live version', () => {
+    const { acc, calls } = microsoftGraphMock(o => o.method === 'GET' ? ok(item) : { statusCode: 204 });
+    const raw = acc.adapter.raw(acc, href);
+    update(acc, ev);
+    update(acc, { ...ev, title: 'Changed' });
+    acc.adapter.remove(acc, href);
+    return eq([raw.includes('UID:' + uid), methods(calls), calls.every(o => o.url.includes('/me/calendars/C/events/A%2F%2B%3D')),
+      JSON.parse(calls[3].body), calls[3].headers['If-Match'], calls[5].headers['If-Match']],
+    [true, ['GET', 'GET', 'GET', 'PATCH', 'GET', 'DELETE'], true, { subject: 'Changed' }, item['@odata.etag'], item['@odata.etag']]);
+  });
+  test('Microsoft – missing attendees or version fails closed and a stale version never triggers an unconditional retry', () => {
+    for (const changed of [{ attendees: undefined }, { '@odata.etag': undefined }, {}]) {
+      const { acc, calls } = microsoftGraphMock(o => o.method === 'GET' ? ok({ ...item, ...changed }) : { statusCode: 412 });
+      if (!failure(() => acc.adapter.remove(acc, href))) return 'deletion should fail';
+      const error = eq(methods(calls), Object.keys(changed).length ? ['GET'] : ['GET', 'DELETE']);
+      if (error) return error;
+    }
+  });
+  test('Microsoft series require a complete, exception-free live version', () => {
+    const recurrence = { pattern: { type: 'daily', interval: 1 }, range: { type: 'noEnd', startDate: ev.startDate } };
+    for (const exceptions of [null, undefined, [{ attendees: [{}] }], []]) {
+      const { acc, calls } = microsoftGraphMock(o => {
+        if (o.method === 'DELETE') return { statusCode: 204 };
+        if (o.url.includes('$select=')) return exceptions === null ? { statusCode: 404 } : ok({ '@odata.etag': item['@odata.etag'], exceptionOccurrences: exceptions });
+        return ok({ ...item, type: 'seriesMaster', recurrence });
+      });
+      const refused = !exceptions || exceptions.length;
+      const err = eq([failure(() => acc.adapter.remove(acc, href)), methods(calls)],
+        refused ? [exceptions === null ? 'srv.msBusy' : 'event_series', ['GET', 'GET']] : ['', ['GET', 'GET', 'DELETE']]);
+      if (err) return err;
+    }
+    return '';
+  });
+  test('Microsoft recovered creates check the live event before reusing it', () => {
+    const { acc, calls } = microsoftGraphMock(o => o.url.includes('$filter=') ? ok({ value: [item] }) : ok({ ...item, attendees: [{}] }));
+    return eq([failure(() => acc.adapter.create(acc, cal, uid, ev)), methods(calls)], ['event_meeting', ['GET', 'GET']]);
+  });
+  test('Microsoft – a missing event is already deleted', () => {
+    const { acc, calls } = microsoftGraphMock(() => ({ statusCode: 404 }));
+    return eq([acc.adapter.remove(acc, href), methods(calls)], [true, ['GET']]);
+  });
+  test('Microsoft – retry of a lost create response reuses the event with the exact stored UID', () => {
+    const { acc, calls } = microsoftGraphMock(o => {
+      if (o.method === 'POST') throw new Error('lost response');
+      if (o.url.includes('/events/A')) return ok(item);
+      return ok({ value: calls.length === 1 ? [] : [
+        { ...item, id: 'other', singleValueExtendedProperties: [{ id: M.PROP, value: uid.toUpperCase() }] }, item,
+      ] });
+    });
+    const create = () => acc.adapter.create(acc, cal, uid, ev);
+    return eq([!!failure(create), create(), methods(calls), decodeURIComponent(calls[0].url).includes(uid),
+      'attendees' in JSON.parse(calls[1].body)], [true, href, ['GET', 'POST', 'GET', 'GET'], true, false]);
+  });
+  test('Microsoft – create failures identify the provider', () => {
+    const { acc } = microsoftGraphMock(o => o.method === 'GET' ? ok({ value: [] }) : { statusCode: 403 });
+    return eq(failure(() => acc.adapter.create(acc, cal, uid, ev)), 'srv.createInFailedMicrosoft 365');
+  });
+})();
+
 r.info(tests + ' unit tests');
 
 

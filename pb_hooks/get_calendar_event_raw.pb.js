@@ -26,6 +26,6 @@ routerAdd("POST", "/api/get-calendar-event-raw", (e) => {
         const ics = calendarSync.fetchRawEventForFamily(lib.familyOf(e), href);
         return e.json(200, require(`${__hooks}/pinn-routes.js`).answer(e, { ics: ics }));
     } catch (err) {
-        return e.json(200, require(`${__hooks}/pinn-routes.js`).answer(e, { error: err.message }));
+        return e.json(200, require(`${__hooks}/pinn-routes.js`).answer(e, { error: err.message, code: err.pinnCode || "" }));
     }
 }, $apis.requireAuth("profiles"));
